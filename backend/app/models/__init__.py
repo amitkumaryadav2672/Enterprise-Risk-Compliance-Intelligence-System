@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    cast,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -24,6 +25,12 @@ class EmbeddingVectorType(TypeDecorator):
 
     impl = JSON
     cache_ok = True
+
+    class comparator_factory(TypeDecorator.Comparator):
+        """Expose pgvector distance operators on the TypeDecorator column."""
+
+        def cosine_distance(self, other):
+            return cast(self.expr, Vector(768)).cosine_distance(other)
 
     def load_dialect_impl(self, dialect):
         if dialect.name == "postgresql":

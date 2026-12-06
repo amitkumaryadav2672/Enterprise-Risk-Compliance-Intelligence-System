@@ -319,3 +319,14 @@ def test_cross_user_isolation_and_inherent_residual_risk_workflow(client, monkey
     assert md_resp.status_code == 200
     assert "Inherent Risk" in md_resp.text
     assert "Residual: Medium (6/25)" in md_resp.text
+
+
+def test_pgvector_cosine_distance_compiles_for_postgresql():
+    from sqlalchemy import select
+    from sqlalchemy.dialects import postgresql
+    from app.models import DocumentChunk
+
+    expr = DocumentChunk.embedding.cosine_distance([0.1] * 768)
+    sql_str = str(select(expr).compile(dialect=postgresql.dialect()))
+    assert "<=>" in sql_str
+    assert "VECTOR(768)" in sql_str

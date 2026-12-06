@@ -106,15 +106,30 @@ def _pgvector_is_active(db: Session) -> bool:
         return False
     return bool(
         db.execute(
-            text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+            text(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_extension WHERE extname = 'vector'
+                ) AND EXISTS (
+                    SELECT 1
+                    FROM information_schema.columns
+                    WHERE table_schema = current_schema()
+                      AND table_name = 'document_chunks'
+                      AND column_name = 'embedding'
+                      AND udt_name = 'vector'
+                )
+                """
+            )
         ).scalar()
     )
 
 
-def _cosine_similarity(vec_a: np.ndarray, vec_b: list[float] | None) -> float:
-    if not vec_b:
+def _cosine_similarity(vec_a: np.ndarray, vec_b: list[float] | np.ndarray | None) -> float:
+    if vec_b is None:
         return 0.0
     b = np.asarray(vec_b, dtype=np.float32)
+    if b.size == 0:
+        return 0.0
     denom = float(np.linalg.norm(vec_a) * np.linalg.norm(b))
     if denom == 0.0:
         return 0.0
