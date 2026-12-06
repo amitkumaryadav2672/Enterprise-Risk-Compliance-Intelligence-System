@@ -51,7 +51,8 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("FRONTEND_URL"),
     )
     cors_origins: str = (
-        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+        "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,"
+        "https://enterprise-risk-compliance-intellig.vercel.app"
     )
 
     model_config = SettingsConfigDict(
