@@ -113,8 +113,12 @@ export async function logoutUser() {
   }
 }
 
-export function getCurrentUser() {
-  return request("/api/v1/auth/me");
+export async function getCurrentUser() {
+  const res = await request("/api/v1/auth/me");
+  if (res?.csrf_token) {
+    setCsrfToken(res.csrf_token);
+  }
+  return res;
 }
 
 export function updateProfile(name) {

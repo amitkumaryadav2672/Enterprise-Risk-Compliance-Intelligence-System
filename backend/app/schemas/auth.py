@@ -107,6 +107,7 @@ class UserProfile(BaseModel):
     email: str
     role: str
     created_at: datetime | None = None
+    csrf_token: str | None = None
 
 
 class AuthTokenResponse(BaseModel):

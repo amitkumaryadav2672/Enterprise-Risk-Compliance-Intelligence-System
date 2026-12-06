@@ -16,6 +16,7 @@ from app.schemas.auth import (
     UserRegisterRequest,
 )
 from app.services.auth_service import (
+    CSRF_COOKIE_NAME,
     check_login_rate_limit,
     clear_auth_cookies,
     create_access_token,
@@ -148,9 +149,11 @@ def logout(
 
 
 @router.get("/me", response_model=UserProfile)
-def get_me(current_user: User = Depends(get_current_user)) -> UserProfile:
-    """Return the authenticated user's profile."""
-    return UserProfile.model_validate(current_user)
+def get_me(request: Request, current_user: User = Depends(get_current_user)) -> UserProfile:
+    """Return the authenticated user's profile and active CSRF token for SPA session restore."""
+    profile = UserProfile.model_validate(current_user)
+    profile.csrf_token = request.cookies.get(CSRF_COOKIE_NAME)
+    return profile
 
 
 @router.patch("/me", response_model=UserProfile)
