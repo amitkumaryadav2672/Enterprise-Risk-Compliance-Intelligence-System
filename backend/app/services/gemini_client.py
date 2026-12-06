@@ -206,8 +206,8 @@ def generate_content(
         generation_config["responseMimeType"] = response_mime_type
 
     payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+        "systemInstruction": {"parts": [{"text": _clean_text_for_api(system_prompt)}]},
+        "contents": [{"role": "user", "parts": [{"text": _clean_text_for_api(user_prompt)}]}],
         "generationConfig": generation_config,
     }
 
