@@ -1,60 +1,114 @@
 # GenAI-Powered Enterprise Risk & Compliance Intelligence System
 
-An enterprise full-stack GenAI platform built for **Risk Consulting** workflows (aligned with PwC Risk Consulting Specialist competencies). It ingests corporate policy and project PDFs, performs evidence-grounded **RAG** question answering, identifies **Inherent** and **Residual** risks across five enterprise domains, detects internal control gaps, enforces human-in-the-loop review, and records immutable audit trails.
+An easy-to-use AI web application that helps teams **upload corporate policy or project PDFs, understand them in plain English, ask questions with exact page citations, find compliance risks, and generate executive audit reports**.
+
+It is designed around real **Enterprise Risk Consulting** workflows (such as those used in PwC Risk Consulting).
 
 ---
 
-## 1. Technology Stack
+## What Problem Does It Solve?
 
-- **Backend:** Python `3.12.10`, FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, Pydantic Settings `2.7.1`, SQLAlchemy `2.0.36`, `psycopg2-binary 2.9.10`, PyMuPDF (`fitz`) `1.25.1`, `httpx 0.28.1`, Pytest `8.3.4`
-- **Database:** PostgreSQL (`pgvector 0.3.6` when available, with automatic `JSONB` + NumPy cosine similarity fallback), storing all 8 tables (`users`, `documents`, `document_chunks`, `business_processes`, `risk_assessments`, `control_gaps`, `recommendations`, `audit_logs`) and persistent PDF binary storage (`documents.file_data`)
-- **GenAI & Custom Python RAG:** Google Gemini REST API (`gemini-embedding-001` 768-d embeddings, `gemini-3-flash-preview` with `gemini-3.1-flash-lite` fallback) — custom Python chunking, cosine similarity retrieval, prompt-injection delimiters, and citation enforcement
-- **Frontend:** React `18.3.1`, React DOM `18.3.1`, React Router DOM `6.28.0`, Lucide React `0.468.0`, Vite `6.0.5`
-- **Security:** `PBKDF2-HMAC-SHA256` (`310,000` iterations, unique salt), `HttpOnly` session cookies (`Secure` + `SameSite=None` in production), double-submit CSRF protection (`X-CSRF-Token`), brute-force rate limiting, route-level authorization, and per-user document ownership isolation
+Company policy PDFs, compliance manuals, and project proposals are often long, dense, and hard to review manually. Finding hidden risks, missing security controls, or specific rules across multiple documents takes hours.
+
+This application solves that by letting you:
+1. **Upload any PDF** (up to 10 MB) — or test instantly with 5 built-in sample enterprise policies.
+2. **Simplify complex PDFs into plain English** — get an executive summary, key rules, plain-language breakdown, and action items.
+3. **Chat with your documents (AI Assistant)** — ask questions and get answers backed by exact **`[Document Name, Page Number]`** citations.
+4. **Run AI Risk Assessments** — automatically identify risks across 5 key areas and calculate **Inherent Risk** (before controls) vs **Residual Risk** (after human review of existing controls).
+5. **Track & Export Reports** — monitor live risk scores on the Dashboard and download **Markdown** or **JSON** executive reports with a full audit log.
 
 ---
 
-## 2. Features & Architecture
+## Key Features
+
+- **Private User Accounts:** Sign up and log in securely. Every user only sees their own uploaded PDFs, risk assessments, and reports.
+- **PDF Upload & Text Extraction:** Uses **PyMuPDF** to read text page-by-page, detect scanned/image-only PDFs safely (without making up text), and store PDF binaries in **PostgreSQL** (`BYTEA`).
+- **Plain-English PDF Simplifier:** Breaks down technical or legal PDFs into clear bullet points anyone can understand.
+- **Citation-Grounded RAG Search:** Splits documents into page-aware chunks, creates `768`-dimensional **Gemini** embeddings, finds the most relevant sections using cosine similarity, and answers strictly from your uploaded evidence.
+- **Human-in-the-Loop Risk Scoring:**
+  - **Risk Score Formula:** `Likelihood (1–5) × Impact (1–5)`
+  - **Severity Levels:** `1–4` Low | `5–9` Medium | `10–16` High | `17–25` Critical
+  - **Inherent vs. Residual Risk:** AI suggests the initial (Inherent) risk, and **Residual Risk** is only calculated after a consultant evaluates whether internal controls are `ineffective`, `partially_effective`, or `effective`.
+- **Audit Trail & Executive Exports:** Logs key actions (`audit_logs`) and lets you export reports in **Markdown** or **JSON**.
+
+---
+
+## How It Works (In Simple Steps)
 
 ```text
-React + Vite Frontend (8 Pages: Login, Signup, Dashboard, Documents, AI Assistant, Risk Assessments, Reports, Profile)
-   │  (HttpOnly Cookie + X-CSRF-Token | same-origin /api proxy in dev or VITE_API_BASE_URL in prod)
-   ▼
-FastAPI Backend (backend/app/main.py | Vercel entry: backend/api/index.py)
-   ├── Auth & RBAC       ──► /api/v1/auth/* (register, login, logout, me, profile, change-password)
-   ├── Document Pipeline ──► PyMuPDF text extraction, scanned PDF detection, SHA-256 hash, PostgreSQL BYTEA storage
-   ├── Custom RAG Engine ──► 850-char page-aware chunks, Gemini 768-d embeddings, top-K cosine retrieval, [Doc, Page] citations
-   ├── Risk Engine       ──► 5 categories, control checklist, Inherent Risk (AI) vs Residual Risk (post-consultant control review)
-   └── Reporting         ──► Live PostgreSQL executive metrics, Markdown export, JSON export, audit logs
-   ▼
-PostgreSQL (8 relational tables + pgvector / JSONB fallback)
+1. You upload a PDF in the browser (React + Vite)
+        │
+        ▼
+2. FastAPI Backend extracts text (PyMuPDF) & saves the PDF in PostgreSQL
+        │
+        ▼
+3. Custom Python RAG splits text into chunks & creates Gemini 768-d embeddings
+        │
+        ├──► Ask AI Assistant ──► Finds top matching pages ──► Answers with [Doc, Page] citations
+        ├──► Simplify PDF     ──► Turns dense policy text into plain-English takeaways
+        └──► Analyze Risks    ──► Flags gaps across 5 risk domains & tracks Inherent vs Residual risk
 ```
-
-### Risk Scoring Methodology
-$$\text{Risk Score} = \text{Likelihood (1–5)} \times \text{Impact (1–5)}$$
-- **1–4:** Low | **5–9:** Medium | **10–16:** High | **17–25:** Critical
-- **Inherent Risk** reflects exposure before controls.
-- **Residual Risk** is unlocked and calculated **only** after a consultant evaluates **Control Effectiveness** (`ineffective`, `partially_effective`, `effective`).
 
 ---
 
-## 3. Local Installation & Startup (Windows 11)
+## Technology Stack
 
-### Prerequisites
-- Python `3.12+`
-- Node.js LTS (`20+`)
-- PostgreSQL `16+` (or `docker compose up -d` using `docker-compose.yml`)
+| Layer | Technologies Used |
+| --- | --- |
+| **Frontend** | React `18.3.1`, Vite `6.0.5`, React Router DOM `6.28.0`, Lucide React `0.468.0` |
+| **Backend** | Python `3.12.10`, FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, SQLAlchemy `2.0.36`, PyMuPDF `1.25.1` |
+| **Database** | PostgreSQL (`pgvector 0.3.6` with automatic `JSONB` + NumPy cosine similarity fallback) |
+| **AI & RAG** | Google Gemini REST API (`gemini-embedding-001` for embeddings, `gemini-3-flash-preview` with fallback) + custom Python RAG |
+| **Security** | `PBKDF2-HMAC-SHA256` (`310,000` iterations), `HttpOnly` session cookies, `X-CSRF-Token` protection, DB-backed login rate limiting, token revocation on logout |
+| **Testing** | Pytest `8.3.4` (backend) + Node test runner & Vite build (frontend) |
 
-### Database & Environment Setup
-1. Create a PostgreSQL database (e.g. `genai_db`).
-2. Copy environment templates and fill in real values (never commit `.env`):
-   ```powershell
-   copy backend\.env.example backend\.env
-   copy frontend\.env.example frontend\.env
-   ```
-3. Set `DATABASE_URL`, `GEMINI_API_KEY`, and a strong random `SECRET_KEY` in `backend/.env`.
+---
 
-### Backend Startup
+## Project Structure
+
+```text
+GenAI-Powered Project/
+├── backend/                  # FastAPI API, database models, PDF/RAG/Risk services, Pytest suite
+│   ├── api/index.py          # Vercel serverless entry point
+│   ├── app/
+│   │   ├── routes/           # Auth, Documents, RAG Assistant, Risks, Reports, Health endpoints
+│   │   ├── services/         # Gemini client, PyMuPDF extractor, RAG, Risk, Simplifier, Auth
+│   │   ├── models/           # 8 PostgreSQL tables (users, documents, chunks, risks, audit logs, etc.)
+│   │   └── schemas/          # Pydantic request/response validation schemas
+│   ├── tests/                # Automated backend tests
+│   └── vercel.json           # Backend Vercel deployment config
+├── frontend/                 # React + Vite web app (8 pages)
+│   ├── src/pages/            # Login, Signup, Dashboard, Documents, AI Assistant, Risks, Reports, Profile
+│   ├── src/services/api.js   # API client with cookie + CSRF handling
+│   └── vercel.json           # Frontend SPA routing config for Vercel
+├── sample_documents/         # 5 ready-to-use sample enterprise policy PDFs
+└── docker-compose.yml        # Optional local PostgreSQL + pgvector container setup
+```
+
+---
+
+## How to Run Locally (Windows)
+
+### 1. Prerequisites
+- **Python 3.12+**
+- **Node.js 20+ (LTS)**
+- **PostgreSQL 16+** (or Docker with `docker compose up -d`)
+- A **Google Gemini API key**
+
+### 2. Configure Environment Files
+Copy the example environment files (never commit real `.env` files):
+
+```powershell
+copy backend\.env.example backend\.env
+copy frontend\.env.example frontend\.env
+```
+
+Open `backend/.env` and fill in your real values:
+- `DATABASE_URL` — your PostgreSQL connection string (for example, `genai_db`)
+- `GEMINI_API_KEY` — your Google Gemini API key
+- `SECRET_KEY` — a long random secret string for signing auth sessions
+
+### 3. Start the Backend (Terminal 1)
 ```powershell
 cd backend
 python -m venv venv
@@ -62,65 +116,49 @@ python -m venv venv
 pip install -r requirements.txt
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-- Swagger API Docs: `http://127.0.0.1:8000/docs`
-- DB Health: `http://127.0.0.1:8000/health/db`
+- Backend API Docs: `http://127.0.0.1:8000/docs`
+- Health Check: `http://127.0.0.1:8000/health/db`
 
-### Frontend Startup
+### 4. Start the Frontend (Terminal 2)
 ```powershell
 cd frontend
 npm.cmd install
 npm.cmd run dev -- --host 127.0.0.1 --port 5173
 ```
-- Open `http://127.0.0.1:5173/` (register an account at `/signup`, or in local development use the demo consultant account `consultant@enterprise-risk.local` / `Demo@1234`).
+- Open **`http://127.0.0.1:5173/`** in your browser.
+- Create your own account on the **Sign Up** page, or in local development mode use the demo consultant account: `consultant@enterprise-risk.local` / `Demo@1234`.
 
 ---
 
-## 4. Testing
+## Running Tests
 
-### Backend Automated Tests (Auth, Security, PDFs, RAG Evaluation, Risk Scoring, Reports)
+**Backend tests (Pytest):**
 ```powershell
 cd backend
 .\venv\Scripts\python.exe -m pytest -v
 ```
 
-### Frontend Production Build Verification
+**Frontend tests & production build:**
 ```powershell
 cd frontend
+npm.cmd test
 npm.cmd run build
 ```
 
 ---
 
-## 5. Vercel Deployment Guide
+## Deploying to Vercel
 
-This repository is configured for **separate Frontend and Backend Vercel deployments** (recommended so React static assets and Python serverless functions scale cleanly):
+This project is set up to deploy the **Frontend** and **Backend** as two separate Vercel projects connected to a hosted PostgreSQL database (such as Neon or Supabase):
 
-### Step A — Hosted PostgreSQL Database
-Provision a hosted PostgreSQL database (e.g., Neon, Supabase, or Vercel Postgres) with SSL enabled (`?sslmode=require`). Tables and safe column migrations initialize automatically on app startup (`init_db()`), and `NullPool` is automatically enabled when `VERCEL=1`. Uploaded PDF binaries are persisted in PostgreSQL (`documents.file_data`) because Vercel's filesystem is ephemeral.
-
-### Step B — Deploy Backend (`backend/`)
-1. Create a Vercel project with **Root Directory** set to `backend`.
-2. Vercel uses [backend/vercel.json](backend/vercel.json) and [backend/api/index.py](backend/api/index.py) (`@vercel/python`).
-3. Set these **Environment Variables** in Vercel:
-   - `ENVIRONMENT=production`
-   - `DATABASE_URL=postgresql+psycopg2://USER:PASSWORD@HOST:5432/DBNAME?sslmode=require`
-   - `GEMINI_API_KEY=<your_gemini_api_key>`
-   - `SECRET_KEY=<long_random_64_char_secret>`
-   - `FRONTEND_URL=https://your-frontend-app.vercel.app`
-4. Deploy and verify `https://your-backend-app.vercel.app/health/db`.
-
-### Step C — Deploy Frontend (`frontend/`)
-1. Create a second Vercel project with **Root Directory** set to `frontend` (Framework Preset: **Vite**).
-2. Vercel uses [frontend/vercel.json](frontend/vercel.json) for SPA client-side route rewrites (`/(.*) -> /index.html`).
-3. Set **Environment Variable**:
-   - `VITE_API_BASE_URL=https://your-backend-app.vercel.app`
-4. Deploy and open `https://your-frontend-app.vercel.app`.
+1. **PostgreSQL Database:** Create a hosted PostgreSQL database with SSL (`?sslmode=require`). Tables initialize automatically on startup (`init_db()`).
+2. **Backend Project (`Root Directory: backend`):** Set `ENVIRONMENT=production`, `DATABASE_URL`, `GEMINI_API_KEY`, `SECRET_KEY`, and `FRONTEND_URL` in Vercel environment variables.
+3. **Frontend Project (`Root Directory: frontend`, Preset: `Vite`):** Set `VITE_API_BASE_URL` to your deployed backend URL.
 
 ---
 
-## 6. Known Limitations
+## Current Limitations
 
-- **Scanned / Image-Only PDFs:** Detected automatically (`status: "scanned_or_empty"`) without fabricating OCR output; OCR is not enabled.
-- **In-Memory Rate Limiter:** Brute-force login throttling uses per-instance memory, which resets across cold starts in multi-instance serverless deployments.
-- **Large PDF Binary Storage in PostgreSQL:** Storing PDFs in `documents.file_data` (`BYTEA`) works reliably up to the configured `10 MB` upload cap on Vercel; larger enterprise file volumes should migrate to object storage (e.g., S3 / Vercel Blob).
-- **Schema Migrations:** Startup runs idempotent additive column migrations (`_apply_safe_column_migrations`); destructive schema refactors in production should adopt Alembic.
+- **Image-Only / Scanned PDFs:** Automatically detected and flagged (`scanned_or_empty`) rather than guessing text; OCR is not enabled.
+- **Upload Size:** PDFs are capped at `10 MB` and stored in PostgreSQL (`BYTEA`) so uploads persist across serverless deployments.
+- **Database Schema Updates:** Startup handles safe additive column migrations automatically; major table restructures in production should use Alembic.
