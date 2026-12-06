@@ -1,37 +1,42 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Check, X, Sparkles, AlertCircle, CheckCircle2, Save, ShieldCheck } from "lucide-react";
+import { Check, X, Sparkles, AlertCircle, CheckCircle2, Save, ShieldCheck, Link2, Plus } from "lucide-react";
 import {
   analyzeDocumentRisks,
+  assignRiskToProcess,
+  createProcess,
+  createRiskControlMapping,
+  deleteRiskControlMapping,
+  listControlAssessments,
   listDocuments,
+  listProcesses,
+  listRiskControlMappings,
   listRisks,
   reviewRiskAssessment,
 } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
+import {
+  CONTROL_EFFECTIVENESS_OPTIONS,
+  REVIEW_STATUSES_FILTER,
+  RISK_CATEGORIES_FILTER,
+  RISK_DOMAIN_OPTIONS,
+  RISK_SEVERITIES_FILTER,
+  TREATMENT_STATUS_OPTIONS,
+} from "../constants/platform";
 
-const CATEGORIES = [
-  "All",
-  "Operational",
-  "Financial",
-  "Compliance",
-  "Data Security",
-  "Technology",
-  "AI and Model",
-  "Third-Party",
-];
-const LEVELS = ["All", "Critical", "High", "Medium", "Low"];
-const STATUSES = ["All", "pending_review", "approved", "modified", "rejected"];
-const EFFECTIVENESS_OPTIONS = [
-  { value: "not_evaluated", label: "Not Evaluated" },
-  { value: "ineffective", label: "Ineffective (Controls Missing/Failing)" },
-  { value: "partially_effective", label: "Partially Effective" },
-  { value: "effective", label: "Effective (Controls Verified)" },
-];
+const CATEGORIES = RISK_CATEGORIES_FILTER;
+const LEVELS = RISK_SEVERITIES_FILTER;
+const STATUSES = REVIEW_STATUSES_FILTER;
+const EFFECTIVENESS_OPTIONS = CONTROL_EFFECTIVENESS_OPTIONS;
 
-export default function RiskAssessmentPage() {
+export default function RiskAssessmentPage({ user }) {
+  const isReviewer = ["admin", "reviewer"].includes((user?.role || "").toLowerCase());
   const [searchParams, setSearchParams] = useSearchParams();
   const initialDoc = searchParams.get("doc") || "";
   const [documents, setDocuments] = useState([]);
+  const [processes, setProcesses] = useState([]);
+  const [controls, setControls] = useState([]);
+  const [mappings, setMappings] = useState([]);
   const [selectedDocId, setSelectedDocId] = useState(initialDoc);
   const [filterDocId, setFilterDocId] = useState(initialDoc || "All");
   const [processName, setProcessName] = useState("");
@@ -39,6 +44,13 @@ export default function RiskAssessmentPage() {
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [levelFilter, setLevelFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [processFilter, setProcessFilter] = useState("All");
+  const [treatmentFilter, setTreatmentFilter] = useState("All");
+  const [newProcessName, setNewProcessName] = useState("");
+  const [newProcessDomain, setNewProcessDomain] = useState("Operational");
+  const [creatingProcess, setCreatingProcess] = useState(false);
+  const [linkRiskId, setLinkRiskId] = useState("");
+  const [linkControlId, setLinkControlId] = useState("");
   const [notesDraft, setNotesDraft] = useState({});
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -49,19 +61,33 @@ export default function RiskAssessmentPage() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [docs, risks] = await Promise.all([
+      const [docs, risks, procs, ctrls, maps] = await Promise.all([
         listDocuments(),
         listRisks({
           documentId: filterDocId !== "All" ? Number(filterDocId) : null,
+          processId: processFilter,
           riskCategory: categoryFilter,
           riskLevel: levelFilter,
           status: statusFilter,
+          treatmentStatus: treatmentFilter,
         }),
+        listProcesses(),
+        listControlAssessments(),
+        listRiskControlMappings(),
       ]);
       setDocuments(docs);
       setAssessments(risks);
+      setProcesses(procs || []);
+      setControls(ctrls || []);
+      setMappings(maps || []);
       if (!selectedDocId && docs.length > 0) {
         setSelectedDocId(String(docs[0].id));
+      }
+      if (!linkRiskId && risks.length > 0) {
+        setLinkRiskId(String(risks[0].id));
+      }
+      if (!linkControlId && ctrls?.length > 0) {
+        setLinkControlId(String(ctrls[0].id));
       }
       const initialNotes = {};
       risks.forEach((r) => {
@@ -78,7 +104,75 @@ export default function RiskAssessmentPage() {
 
   useEffect(() => {
     loadAll();
-  }, [categoryFilter, levelFilter, statusFilter, filterDocId]);
+  }, [categoryFilter, levelFilter, statusFilter, processFilter, treatmentFilter, filterDocId]);
+
+  const handleCreateProcess = async (e) => {
+    e.preventDefault();
+    if (!newProcessName.trim()) return;
+    setError("");
+    setSuccess("");
+    setCreatingProcess(true);
+    try {
+      const created = await createProcess({
+        processName: newProcessName.trim(),
+        riskDomain: newProcessDomain,
+      });
+      setNewProcessName("");
+      setSuccess(`Created business process '${created.process_name}'.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCreatingProcess(false);
+    }
+  };
+
+  const handleAssignProcess = async (riskId, nextProcessId) => {
+    if (!nextProcessId) return;
+    setError("");
+    setSuccess("");
+    setSavingId(riskId);
+    try {
+      const res = await assignRiskToProcess(Number(nextProcessId), riskId);
+      setSuccess(`Mapped finding #${riskId} to process '${res.process_name}'.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleCreateMapping = async () => {
+    if (!linkRiskId || !linkControlId) {
+      setError("Select both a risk finding and an internal control to link.");
+      return;
+    }
+    setError("");
+    setSuccess("");
+    try {
+      await createRiskControlMapping({
+        riskId: Number(linkRiskId),
+        controlAssessmentId: Number(linkControlId),
+      });
+      setSuccess(`Linked risk #${linkRiskId} with control #${linkControlId}.`);
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const handleRemoveMapping = async (mappingId) => {
+    setError("");
+    setSuccess("");
+    try {
+      await deleteRiskControlMapping(mappingId);
+      setSuccess("Removed risk-control association.");
+      await loadAll();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
 
   const handleAnalyze = async () => {
     if (!selectedDocId) {
@@ -211,6 +305,76 @@ export default function RiskAssessmentPage() {
         </div>
       </div>
 
+      <div className="card" style={{ marginBottom: 18 }}>
+        <div className="card-header" style={{ flexWrap: "wrap" }}>
+          <h2 className="card-title">Business Process &amp; Risk-Control Mapping</h2>
+          <span className="badge badge-neutral">
+            {processes.length} Processes • {mappings.length} Linked Controls
+          </span>
+        </div>
+
+        <div className="grid-2" style={{ gap: 14 }}>
+          <form onSubmit={handleCreateProcess} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <input
+              className="input"
+              style={{ flex: "2 1 160px" }}
+              placeholder="New business process (e.g. Employee Onboarding)"
+              value={newProcessName}
+              onChange={(e) => setNewProcessName(e.target.value)}
+            />
+            <select
+              className="select"
+              style={{ flex: "1 1 130px" }}
+              value={newProcessDomain}
+              onChange={(e) => setNewProcessDomain(e.target.value)}
+            >
+              {RISK_DOMAIN_OPTIONS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="btn btn-secondary btn-sm" disabled={creatingProcess}>
+              <Plus size={14} /> {creatingProcess ? "Adding..." : "Add Process"}
+            </button>
+          </form>
+
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <select
+              aria-label="Select risk to link"
+              className="select"
+              style={{ flex: "1 1 150px" }}
+              value={linkRiskId}
+              onChange={(e) => setLinkRiskId(e.target.value)}
+            >
+              <option value="">Select risk...</option>
+              {assessments.map((a) => (
+                <option key={a.id} value={String(a.id)}>
+                  #{a.id} {a.risk_title || a.risk_category}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Select control to link"
+              className="select"
+              style={{ flex: "1 1 150px" }}
+              value={linkControlId}
+              onChange={(e) => setLinkControlId(e.target.value)}
+            >
+              <option value="">Select internal control...</option>
+              {controls.map((c) => (
+                <option key={c.id} value={String(c.id)}>
+                  #{c.id} {c.control_name}
+                </option>
+              ))}
+            </select>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={handleCreateMapping}>
+              <Link2 size={14} /> Link Control
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div
         style={{
           display: "flex",
@@ -252,6 +416,21 @@ export default function RiskAssessmentPage() {
           </select>
 
           <select
+            aria-label="Filter by process"
+            className="select"
+            style={{ width: 175 }}
+            value={processFilter}
+            onChange={(e) => setProcessFilter(e.target.value)}
+          >
+            <option value="All">All Processes</option>
+            {processes.map((p) => (
+              <option key={p.id} value={String(p.id)}>
+                {p.process_name} ({p.risk_count})
+              </option>
+            ))}
+          </select>
+
+          <select
             aria-label="Filter by status"
             className="select"
             style={{ width: 165 }}
@@ -260,7 +439,22 @@ export default function RiskAssessmentPage() {
           >
             {STATUSES.map((st) => (
               <option key={st} value={st}>
-                {st === "All" ? "All Statuses" : st.replaceAll("_", " ")}
+                {st === "All" ? "All Review Status" : st.replaceAll("_", " ")}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by treatment status"
+            className="select"
+            style={{ width: 165 }}
+            value={treatmentFilter}
+            onChange={(e) => setTreatmentFilter(e.target.value)}
+          >
+            <option value="All">All Treatments</option>
+            {TREATMENT_STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
               </option>
             ))}
           </select>
@@ -333,38 +527,47 @@ export default function RiskAssessmentPage() {
                       {item.process_name && (
                         <span className="badge badge-neutral">Process: {item.process_name}</span>
                       )}
+                      <span className="badge badge-neutral">
+                        Treatment: {(item.treatment_status || "not_started").replaceAll("_", " ")}
+                      </span>
                     </div>
-                    <h3 style={{ margin: "8px 0 0", fontSize: 16 }}>{item.document_name}</h3>
+                    <h3 style={{ margin: "8px 0 0", fontSize: 16 }}>
+                      {item.risk_title ? `${item.risk_title} — ` : ""}
+                      {item.document_name}
+                      {item.supporting_page_number ? ` (Page ${item.supporting_page_number})` : ""}
+                    </h3>
                   </div>
 
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={isSaving}
-                      onClick={() =>
-                        handleReviewUpdate(item.id, {
-                          status: "approved",
-                          reviewer_notes: notesDraft[item.id] ?? item.reviewer_notes,
-                        })
-                      }
-                    >
-                      <Check size={14} /> Approve
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-sm"
-                      disabled={isSaving}
-                      onClick={() =>
-                        handleReviewUpdate(item.id, {
-                          status: "rejected",
-                          reviewer_notes: notesDraft[item.id] ?? item.reviewer_notes,
-                        })
-                      }
-                    >
-                      <X size={14} /> Reject
-                    </button>
-                  </div>
+                  {isReviewer && (
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={isSaving}
+                        onClick={() =>
+                          handleReviewUpdate(item.id, {
+                            status: "approved",
+                            reviewer_notes: notesDraft[item.id] ?? item.reviewer_notes,
+                          })
+                        }
+                      >
+                        <Check size={14} /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={isSaving}
+                        onClick={() =>
+                          handleReviewUpdate(item.id, {
+                            status: "rejected",
+                            reviewer_notes: notesDraft[item.id] ?? item.reviewer_notes,
+                          })
+                        }
+                      >
+                        <X size={14} /> Reject
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <p style={{ margin: "0 0 12px", fontSize: 14, lineHeight: 1.5 }}>
@@ -571,6 +774,77 @@ export default function RiskAssessmentPage() {
                     <span style={{ color: "var(--text-muted)", marginLeft: "auto" }}>
                       AI Confidence: <strong>{item.confidence}</strong>
                     </span>
+                  </div>
+
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <strong>Business Process:</strong>
+                      <select
+                        className="select"
+                        style={{ width: 210 }}
+                        value={item.process_id ? String(item.process_id) : ""}
+                        disabled={isSaving}
+                        onChange={(e) => handleAssignProcess(item.id, e.target.value)}
+                      >
+                        <option value="">Unassigned</option>
+                        {processes.map((p) => (
+                          <option key={p.id} value={String(p.id)}>
+                            {p.process_name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <strong>Treatment Status:</strong>
+                      <select
+                        className="select"
+                        style={{ width: 155 }}
+                        value={item.treatment_status || "not_started"}
+                        disabled={isSaving}
+                        onChange={(e) =>
+                          handleReviewUpdate(item.id, { treatment_status: e.target.value })
+                        }
+                      >
+                        {TREATMENT_STATUS_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {mappings.filter((m) => m.risk_id === item.id).length > 0 && (
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <strong>Linked Controls:</strong>
+                        {mappings
+                          .filter((m) => m.risk_id === item.id)
+                          .map((m) => (
+                            <span
+                              key={m.id}
+                              className="badge badge-info"
+                              style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                            >
+                              {m.control_name}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMapping(m.id)}
+                                title="Unlink control"
+                                style={{
+                                  border: "none",
+                                  background: "transparent",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                  color: "inherit",
+                                  fontWeight: 700,
+                                }}
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                      </div>
+                    )}
                   </div>
 
                   <div style={{ display: "flex", gap: 8 }}>

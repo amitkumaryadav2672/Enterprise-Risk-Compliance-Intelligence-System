@@ -5,17 +5,19 @@ from pydantic import ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.database import ensure_phase3_reference_data
-from app.models import AuditLog, ControlAssessment, Document, InternalControl, User
+from app.database import ensure_phase3_reference_data, load_reference_maps
+from app.models import BusinessProcess, ControlAssessment, Document, InternalControl, User
+from app.prompts.risk_prompt import CATEGORY_DEFAULT_PROCESS_MAP, normalize_risk_category
 from app.schemas.control import (
     ControlAnalyzeResponse,
     ControlAssessmentOut,
     ControlVerifyRequest,
     LlmControlAnalysisPayload,
 )
+from app.services.audit_service import record_audit_event
 from app.services.auth_service import ensure_document_access
 from app.services.gemini_client import generate_json
-from app.services.risk_service import _resolve_supporting_evidence
+from app.services.risk_service import _get_or_create_process, _resolve_supporting_evidence
 
 
 _OWNER_RE = re.compile(
@@ -57,8 +59,9 @@ Rules:
 2. Never invent policy statements or page numbers. Quote verbatim `policy_evidence` and give integer `supporting_page_number` matching `[Page N]`.
 3. Classify each control cleanly:
    - `not_mentioned_in_policy`: expected control is completely absent/undocumented in the PDF.
-   - `incomplete_control`: policy mentions a rule (e.g. "reviewed periodically") but misses owner, cadence, approver, evidence, or remediation.
+   - `incomplete_control_documentation`: policy mentions a rule (e.g. "reviewed periodically") but misses owner, cadence, approver, evidence, or remediation.
    - `documented_gap`: policy describes an explicitly weak or conflicting practice (e.g. shared admin passwords or same person setting up and paying vendors).
+   - `documented_sufficiently`: all 5 elements are explicitly documented in the PDF (still requires independent verification of operating effectiveness).
    Never mark `verified_effective` from policy text alone; operating effectiveness requires separate human verification.
 
 Return ONLY valid JSON:
@@ -69,11 +72,15 @@ Return ONLY valid JSON:
       "control_name": "Control name matching catalog or policy area",
       "control_description": "What this control is intended to achieve.",
       "control_category": "Data Security | Financial | Third-Party | Operational | Compliance | Technology | AI and Model",
+      "business_process": "Specific affected business process.",
+      "control_owner": "Named owner/role if documented, else null.",
+      "review_frequency": "Documented cadence (e.g. quarterly) if explicitly stated, else null.",
       "expected_requirements": ["Requirement 1", "Requirement 2"],
       "identified_gaps": ["Specific missing/unclear control element"],
       "policy_evidence": "Direct verbatim quote from document (or note citing relevant [Page N] section).",
       "supporting_page_number": 1,
-      "control_classification": "not_mentioned_in_policy | incomplete_control | documented_gap",
+      "control_classification": "not_mentioned_in_policy | incomplete_control_documentation | documented_gap | documented_sufficiently",
+      "ai_confidence": "low | medium | high",
       "recommended_action": "Concrete remediation to close the control gap."
     }
   ]
@@ -129,9 +136,13 @@ def serialize_control_assessment(item: ControlAssessment) -> ControlAssessmentOu
         document_id=item.document_id,
         document_name=item.document.original_filename if item.document else "",
         control_id=item.control_id,
+        process_id=item.process_id,
+        process_name=item.process.process_name if item.process else None,
         control_name=item.control_name,
         control_description=item.control_description,
         control_category=item.control_category,
+        control_owner=item.control_owner,
+        review_frequency=item.review_frequency,
         expected_requirements=list(item.expected_requirements or []),
         identified_gaps=list(item.identified_gaps or []),
         has_owner_reviewer=item.has_owner_reviewer,
@@ -144,10 +155,13 @@ def serialize_control_assessment(item: ControlAssessment) -> ControlAssessmentOu
         supporting_page_number=item.supporting_page_number,
         control_classification=item.control_classification,
         effectiveness_status=item.effectiveness_status,
+        ai_confidence=item.ai_confidence or "medium",
+        review_status=item.review_status or "pending_review",
         recommended_action=item.recommended_action,
         reviewer_notes=item.reviewer_notes,
         verified_by=item.verified_by,
         verified_at=item.verified_at,
+        linked_risk_ids=[m.risk_id for m in (item.risk_mappings or [])],
         created_at=item.created_at,
         updated_at=item.updated_at,
     )
@@ -157,26 +171,35 @@ def list_control_assessments(
     db: Session,
     owner_user_id: int | None = None,
     document_id: int | None = None,
+    process_id: int | None = None,
     control_category: str | None = None,
     effectiveness_status: str | None = None,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[ControlAssessmentOut]:
     """List control gap assessments scoped to owner_user_id with optional filters."""
     stmt = (
         select(ControlAssessment)
         .join(Document, Document.id == ControlAssessment.document_id)
-        .options(joinedload(ControlAssessment.document))
+        .options(
+            joinedload(ControlAssessment.document),
+            joinedload(ControlAssessment.process),
+            joinedload(ControlAssessment.risk_mappings),
+        )
         .order_by(ControlAssessment.id.desc())
     )
     if owner_user_id is not None:
         stmt = stmt.where(Document.uploaded_by == owner_user_id)
     if document_id is not None:
         stmt = stmt.where(ControlAssessment.document_id == document_id)
+    if process_id is not None:
+        stmt = stmt.where(ControlAssessment.process_id == process_id)
     if control_category:
-        stmt = stmt.where(ControlAssessment.control_category == control_category)
+        stmt = stmt.where(ControlAssessment.control_category == normalize_risk_category(control_category))
     if effectiveness_status:
         stmt = stmt.where(ControlAssessment.effectiveness_status == effectiveness_status)
 
-    rows = list(db.scalars(stmt).all())
+    rows = list(db.scalars(stmt.offset(offset).limit(limit)).unique().all())
     return [serialize_control_assessment(row) for row in rows]
 
 
@@ -185,6 +208,8 @@ def _map_classification_to_initial_effectiveness(classification: str) -> str:
         return "undocumented"
     if classification == "documented_gap":
         return "ineffective"
+    if classification == "documented_sufficiently":
+        return "documented"
     return "incomplete"
 
 
@@ -204,6 +229,7 @@ def analyze_document_controls(
         )
 
     catalog = ensure_phase3_reference_data(db)
+    _, _ = load_reference_maps(db)
     catalog_lines = []
     for item in catalog.values():
         if isinstance(item, InternalControl):
@@ -249,14 +275,40 @@ def analyze_document_controls(
             item.policy_evidence,
             item.supporting_page_number,
         )
-        # Run deterministic 5-element Python checks against the cited policy excerpt (or full text if undocumented).
+        # Run deterministic 5-element Python checks against the cited policy excerpt (or empty if undocumented).
         classification = (
-            "incomplete_control"
-            if item.control_classification == "verified_effective"
+            "incomplete_control_documentation"
+            if item.control_classification in {"verified_effective", "incomplete_control"}
             else item.control_classification
         )
         check_target = "" if classification == "not_mentioned_in_policy" else verified_evidence
         checks, rule_missing = evaluate_control_five_elements(check_target)
+
+        # Policy completeness on paper tops out at documented_sufficiently; never verified_effective.
+        if all(checks.values()) and classification == "incomplete_control_documentation":
+            classification = "documented_sufficiently"
+
+        owner_match = _OWNER_RE.search(check_target)
+        freq_match = _FREQUENCY_RE.search(check_target)
+        detected_owner = (
+            item.control_owner.strip()
+            if item.control_owner and item.control_owner.strip()
+            else (owner_match.group(0) if owner_match else None)
+        )
+        detected_freq = (
+            item.review_frequency.strip()
+            if item.review_frequency and item.review_frequency.strip()
+            else (freq_match.group(0) if freq_match else None)
+        )
+
+        target_proc_name = (
+            item.business_process.strip()
+            if item.business_process and item.business_process.strip()
+            else CATEGORY_DEFAULT_PROCESS_MAP.get(item.control_category)
+        )
+        mapped_proc = _get_or_create_process(
+            db, target_proc_name, risk_domain=item.control_category
+        )
 
         merged_gaps = list(dict.fromkeys([*item.identified_gaps, *rule_missing]))
         if not all(checks.values()) and classification == "not_mentioned_in_policy":
@@ -274,10 +326,13 @@ def analyze_document_controls(
         record = ControlAssessment(
             document_id=document.id,
             control_id=matched_catalog.id if matched_catalog else None,
+            process_id=mapped_proc.id if mapped_proc else None,
             assessed_by=acting_user.id,
             control_name=item.control_name,
             control_description=item.control_description,
             control_category=item.control_category,
+            control_owner=detected_owner,
+            review_frequency=detected_freq,
             expected_requirements=expected_reqs,
             identified_gaps=merged_gaps,
             has_owner_reviewer=checks["has_owner_reviewer"],
@@ -289,20 +344,22 @@ def analyze_document_controls(
             supporting_page_number=resolved_page,
             control_classification=classification,
             effectiveness_status=eff_status,
+            ai_confidence=item.ai_confidence,
+            review_status="pending_review",
             recommended_action=item.recommended_action or "Define owner, cadence, approver, evidence retention, and remediation steps.",
         )
         db.add(record)
         db.flush()
         created_ids.append(record.id)
 
-    db.add(
-        AuditLog(
-            user_id=acting_user.id,
-            action="CONTROL_ANALYSIS_COMPLETED",
-            resource_type="document",
-            resource_id=document.id,
-            details=f"Evaluated {len(created_ids)} internal control(s) for '{document.original_filename}'.",
-        )
+    record_audit_event(
+        db,
+        user_id=acting_user.id,
+        action="CONTROL_ANALYSIS_COMPLETED",
+        resource_type="document",
+        resource_id=document.id,
+        details=f"Evaluated {len(created_ids)} internal control(s) for '{document.original_filename}'.",
+        metadata={"document_id": document.id, "controls_assessed": len(created_ids)},
     )
     db.commit()
 
@@ -322,10 +379,14 @@ def verify_control_assessment(
     payload: ControlVerifyRequest,
     acting_user: User,
 ) -> ControlAssessmentOut:
-    """Allow human reviewer/analyst to verify or update control effectiveness."""
+    """Allow authorized reviewer/analyst to update controls; verified_effective requires Reviewer/Admin + evidence."""
     assessment = db.scalar(
         select(ControlAssessment)
-        .options(joinedload(ControlAssessment.document))
+        .options(
+            joinedload(ControlAssessment.document),
+            joinedload(ControlAssessment.process),
+            joinedload(ControlAssessment.risk_mappings),
+        )
         .where(ControlAssessment.id == assessment_id)
     )
     if assessment is None:
@@ -333,30 +394,54 @@ def verify_control_assessment(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Control assessment {assessment_id} not found.",
         )
-    ensure_document_access(assessment.document, acting_user)
+
+    is_privileged_reviewer = acting_user.role.lower() in {"admin", "reviewer"}
+    if not is_privileged_reviewer:
+        ensure_document_access(assessment.document, acting_user)
+
+    if payload.effectiveness_status == "verified_effective" or payload.control_classification == "verified_effective":
+        if not is_privileged_reviewer:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only an authorized Reviewer or Administrator can verify operating effectiveness.",
+            )
+        if assessment.document and assessment.document.uploaded_by == acting_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Separation of Duties violation: you cannot verify control effectiveness for a document you uploaded.",
+            )
+        if not (payload.reviewer_notes and payload.reviewer_notes.strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Operational verification evidence in reviewer_notes is required to mark a control verified_effective.",
+            )
 
     assessment.effectiveness_status = payload.effectiveness_status
     if payload.control_classification is not None:
         assessment.control_classification = payload.control_classification
     elif payload.effectiveness_status == "verified_effective":
         assessment.control_classification = "verified_effective"
+    assessment.review_status = "approved" if payload.effectiveness_status == "verified_effective" else "modified"
 
     if payload.reviewer_notes is not None:
         assessment.reviewer_notes = payload.reviewer_notes
     assessment.verified_by = acting_user.id
     assessment.verified_at = datetime.now(timezone.utc)
 
-    db.add(
-        AuditLog(
-            user_id=acting_user.id,
-            action="CONTROL_EFFECTIVENESS_VERIFIED",
-            resource_type="control_assessment",
-            resource_id=assessment.id,
-            details=(
-                f"Control '{assessment.control_name}' updated to "
-                f"{assessment.effectiveness_status} ({assessment.control_classification})"
-            ),
-        )
+    record_audit_event(
+        db,
+        user_id=acting_user.id,
+        action="CONTROL_EFFECTIVENESS_VERIFIED",
+        resource_type="control_assessment",
+        resource_id=assessment.id,
+        details=(
+            f"Control '{assessment.control_name}' updated to "
+            f"{assessment.effectiveness_status} ({assessment.control_classification})"
+        ),
+        metadata={
+            "effectiveness_status": assessment.effectiveness_status,
+            "control_classification": assessment.control_classification,
+        },
     )
     db.commit()
     db.refresh(assessment)

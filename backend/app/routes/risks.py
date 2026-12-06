@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import Document, User
 from app.schemas.risk import (
@@ -9,12 +10,19 @@ from app.schemas.risk import (
     ApprovalDecisionRequest,
     RiskAssessmentOut,
     RiskHeatmapResponse,
+    RiskMetadataResponse,
     RiskReviewUpdateRequest,
 )
-from app.services.auth_service import ensure_document_access, get_current_user, require_roles
+from app.services.auth_service import (
+    ensure_document_access,
+    get_current_user,
+    require_roles,
+    scoped_owner_id,
+)
 from app.services.risk_service import (
     analyze_document_risks,
     get_risk_heatmap_summary,
+    get_risk_metadata,
     list_risk_assessments,
     record_approval_decision,
     update_risk_review,
@@ -25,15 +33,31 @@ router = APIRouter(prefix="/api/v1/risks", tags=["Risk & Control Assessment"])
 
 
 @router.get(
+    "/metadata",
+    response_model=RiskMetadataResponse,
+    summary="Return canonical risk categories, severity bands, statuses, and scoring docs",
+)
+def read_risk_metadata(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> RiskMetadataResponse:
+    return get_risk_metadata(db)
+
+
+@router.get(
     "",
     response_model=list[RiskAssessmentOut],
     summary="List risk assessments for your uploaded documents",
 )
 def get_risks(
     document_id: int | None = Query(default=None),
+    process_id: int | None = Query(default=None),
     risk_category: str | None = Query(default=None),
     risk_level: str | None = Query(default=None),
     status: str | None = Query(default=None),
+    treatment_status: str | None = Query(default=None),
+    limit: int = Query(default=get_settings().default_page_limit, ge=1, le=get_settings().max_page_limit),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[RiskAssessmentOut]:
@@ -41,14 +65,17 @@ def get_risks(
     if document_id is not None:
         ensure_document_access(db.get(Document, document_id), current_user)
 
-    owner_filter = None if current_user.role == "admin" else current_user.id
     return list_risk_assessments(
         db=db,
-        owner_user_id=owner_filter,
+        owner_user_id=scoped_owner_id(current_user),
         document_id=document_id,
+        process_id=process_id,
         risk_category=risk_category,
         risk_level=risk_level,
         status_filter=status,
+        treatment_status=treatment_status,
+        limit=limit,
+        offset=offset,
     )
 
 
@@ -58,20 +85,23 @@ def get_risks(
     summary="Return 5x5 risk heatmap matrix, category/severity distributions, and assessments",
 )
 def get_risk_heatmap(
+    process_id: int | None = Query(default=None),
     risk_category: str | None = Query(default=None),
     risk_level: str | None = Query(default=None),
     status: str | None = Query(default=None),
+    treatment_status: str | None = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> RiskHeatmapResponse:
     """Aggregate 5x5 likelihood x impact heatmap scoped to authenticated user."""
-    owner_filter = None if current_user.role == "admin" else current_user.id
     return get_risk_heatmap_summary(
         db=db,
-        owner_user_id=owner_filter,
+        owner_user_id=scoped_owner_id(current_user),
+        process_id=process_id,
         risk_category=risk_category,
         risk_level=risk_level,
         status_filter=status,
+        treatment_status=treatment_status,
     )
 
 

@@ -29,15 +29,19 @@ from app.schemas.risk import (
     LlmRiskAnalysisPayload,
     ReviewApprovalOut,
     RiskAssessmentOut,
+    RiskCategoryMeta,
     RiskHeatmapCell,
     RiskHeatmapResponse,
+    RiskMetadataResponse,
     RiskReviewUpdateRequest,
+    SeverityBandMeta,
 )
 from app.services.audit_service import record_audit_event
 from app.services.auth_service import ensure_document_access
 from app.services.gemini_client import generate_json
 from app.services.risk_scoring import (
     DEFAULT_RISK_SCORING_CONFIG,
+    RESIDUAL_CALCULATION_DOCUMENTATION,
     calculate_residual_risk_detailed,
     compute_risk_level,
     score_risk_pair,
@@ -55,6 +59,7 @@ def serialize_assessment(assessment: RiskAssessment) -> RiskAssessmentOut:
         id=assessment.id,
         document_id=assessment.document_id,
         document_name=assessment.document.original_filename if assessment.document else "",
+        process_id=assessment.process_id,
         process_name=assessment.process.process_name if assessment.process else None,
         process_domain=assessment.process.risk_domain if assessment.process else None,
         risk_title=assessment.risk_title,
@@ -111,6 +116,7 @@ def serialize_assessment(assessment: RiskAssessment) -> RiskAssessmentOut:
                 reverse=True,
             )
         ],
+        linked_control_ids=[m.control_assessment_id for m in (assessment.control_mappings or [])],
         created_at=assessment.created_at,
         updated_at=assessment.updated_at,
     )
@@ -218,9 +224,13 @@ def list_risk_assessments(
     db: Session,
     owner_user_id: int | None = None,
     document_id: int | None = None,
+    process_id: int | None = None,
     risk_category: str | None = None,
     risk_level: str | None = None,
     status_filter: str | None = None,
+    treatment_status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> list[RiskAssessmentOut]:
     """List persisted risk assessments scoped to owner_user_id with optional filters."""
     stmt = (
@@ -231,6 +241,7 @@ def list_risk_assessments(
             joinedload(RiskAssessment.process),
             joinedload(RiskAssessment.control_gaps),
             joinedload(RiskAssessment.recommendations),
+            joinedload(RiskAssessment.control_mappings),
             joinedload(RiskAssessment.approvals).joinedload(ReviewApproval.reviewer),
         )
         .order_by(RiskAssessment.risk_score.desc(), RiskAssessment.id.desc())
@@ -239,6 +250,8 @@ def list_risk_assessments(
         stmt = stmt.where(Document.uploaded_by == owner_user_id)
     if document_id is not None:
         stmt = stmt.where(RiskAssessment.document_id == document_id)
+    if process_id is not None:
+        stmt = stmt.where(RiskAssessment.process_id == process_id)
     if risk_category:
         canonical_cat = normalize_risk_category(risk_category)
         stmt = stmt.where(RiskAssessment.risk_category == canonical_cat)
@@ -246,25 +259,79 @@ def list_risk_assessments(
         stmt = stmt.where(RiskAssessment.risk_level == risk_level)
     if status_filter:
         stmt = stmt.where(RiskAssessment.status == status_filter)
+    if treatment_status:
+        stmt = stmt.where(RiskAssessment.treatment_status == treatment_status)
+    if offset:
+        stmt = stmt.offset(offset)
+    if limit is not None:
+        stmt = stmt.limit(limit)
 
     items = list(db.scalars(stmt).unique().all())
     return [serialize_assessment(item) for item in items]
 
 
+def get_risk_metadata(db: Session) -> RiskMetadataResponse:
+    """Return canonical database categories, severity bands, statuses, and scoring formula docs."""
+    cats_map, _ = load_reference_maps(db)
+    cat_items = sorted(cats_map.values(), key=lambda c: c.id)
+    return RiskMetadataResponse(
+        categories=[
+            RiskCategoryMeta(
+                id=c.id,
+                name=c.name,
+                display_name=c.display_name or format_risk_category_display(c.name),
+                description=c.description,
+                default_process_name=c.default_process_name,
+            )
+            for c in cat_items
+        ],
+        severity_bands=[
+            SeverityBandMeta(
+                label=b.label,
+                min_score=b.min_score,
+                max_score=b.max_score,
+                color_token=b.color_token,
+            )
+            for b in DEFAULT_RISK_SCORING_CONFIG.severity_bands
+        ],
+        review_statuses=[
+            "draft",
+            "pending_review",
+            "changes_requested",
+            "modified",
+            "approved",
+            "rejected",
+        ],
+        treatment_statuses=["not_started", "in_progress", "mitigated", "accepted"],
+        gap_classifications=[
+            "not_mentioned_in_policy",
+            "incomplete_control_documentation",
+            "documented_gap",
+            "documented_sufficiently",
+            "verified_effective",
+        ],
+        residual_calculation_documentation=RESIDUAL_CALCULATION_DOCUMENTATION,
+    )
+
+
 def get_risk_heatmap_summary(
     db: Session,
     owner_user_id: int | None = None,
+    process_id: int | None = None,
     risk_category: str | None = None,
     risk_level: str | None = None,
     status_filter: str | None = None,
+    treatment_status: str | None = None,
 ) -> RiskHeatmapResponse:
     """Build 5x5 risk heatmap grid and distribution metrics using configurable scoring rules."""
     assessments = list_risk_assessments(
         db=db,
         owner_user_id=owner_user_id,
+        process_id=process_id,
         risk_category=risk_category,
         risk_level=risk_level,
         status_filter=status_filter,
+        treatment_status=treatment_status,
     )
     by_severity = {band.label: 0 for band in DEFAULT_RISK_SCORING_CONFIG.severity_bands}
     by_category: dict[str, int] = {}

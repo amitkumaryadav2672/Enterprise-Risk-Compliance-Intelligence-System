@@ -76,3 +76,33 @@ def register_and_get_headers(
     assert res.status_code == 201, res.text
     body = res.json()
     return {"Authorization": f"Bearer {body['access_token']}"}, body
+
+
+def create_privileged_headers(
+    client: TestClient,
+    *,
+    name: str,
+    email: str,
+    role: str,
+) -> tuple[dict[str, str], int]:
+    """Create a user directly in the isolated test DB with a specific RBAC role."""
+    from app.models import User
+    from app.services.auth_service import create_access_token
+
+    db_gen = client.app.dependency_overrides[get_db]()
+    db = next(db_gen)
+    try:
+        user = User(
+            name=name,
+            email=email,
+            password_hash="not-used-directly",
+            role=role,
+            is_active=True,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        token, _ = create_access_token(user)
+        return {"Authorization": f"Bearer {token}"}, user.id
+    finally:
+        db.close()

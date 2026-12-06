@@ -12,6 +12,7 @@ from app.routes.controls import router as controls_router
 from app.routes.documents import router as documents_router
 from app.routes.governance import router as governance_router
 from app.routes.health import router as health_router
+from app.routes.processes import router as processes_router
 from app.routes.rag import router as rag_router
 from app.routes.reports import router as reports_router
 from app.routes.risks import router as risks_router
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     application.include_router(rag_router)
     application.include_router(risks_router)
     application.include_router(controls_router)
+    application.include_router(processes_router)
     application.include_router(governance_router)
     application.include_router(reports_router)
     application.include_router(audit_router)

@@ -14,34 +14,30 @@ import {
   listDocuments,
   verifyControlAssessment,
 } from "../services/api";
+import { RISK_CATEGORIES_FILTER } from "../constants/platform";
 
-const CATEGORIES = [
-  "All",
-  "Data Security",
-  "Financial",
-  "Compliance",
-  "Technology",
-  "Operational",
-  "Third-Party",
-  "AI and Model",
-];
+const CATEGORIES = RISK_CATEGORIES_FILTER;
 
 const CLASSIFICATION_LABELS = {
   not_mentioned_in_policy: { text: "Undocumented", cls: "badge-critical" },
-  incomplete_control: { text: "Incomplete Control", cls: "badge-high" },
+  incomplete_control_documentation: { text: "Incomplete Docs", cls: "badge-high" },
+  incomplete_control: { text: "Incomplete Docs", cls: "badge-high" },
   documented_gap: { text: "Documented Gap", cls: "badge-medium" },
+  documented_sufficiently: { text: "Documented (Unverified)", cls: "badge-info" },
   verified_effective: { text: "Verified Effective", cls: "badge-low" },
 };
 
 const EFFECTIVENESS_OPTIONS = [
   { value: "undocumented", label: "Undocumented" },
   { value: "incomplete", label: "Incomplete" },
+  { value: "documented", label: "Documented (Paper Only)" },
   { value: "ineffective", label: "Ineffective" },
   { value: "partially_effective", label: "Partially Effective" },
   { value: "verified_effective", label: "Verified Effective (Operating)" },
 ];
 
-export default function ControlAnalysisPage() {
+export default function ControlAnalysisPage({ user }) {
+  const isReviewer = ["admin", "reviewer"].includes((user?.role || "").toLowerCase());
   const [searchParams, setSearchParams] = useSearchParams();
   const initialDoc = searchParams.get("doc") || "";
   const [documents, setDocuments] = useState([]);
@@ -274,6 +270,10 @@ export default function ControlAnalysisPage() {
                     <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)" }}>
                       Document: <strong>{item.document_name}</strong>
                       {item.supporting_page_number ? ` • Page ${item.supporting_page_number}` : ""}
+                      {item.process_name ? ` • Process: ${item.process_name}` : ""}
+                      {item.control_owner ? ` • Owner: ${item.control_owner}` : ""}
+                      {item.review_frequency ? ` • Frequency: ${item.review_frequency}` : ""}
+                      {` • AI Confidence: ${item.ai_confidence || "medium"}`}
                     </p>
                   </div>
                 </div>
@@ -342,7 +342,9 @@ export default function ControlAnalysisPage() {
                     disabled={savingId === item.id}
                     onChange={(e) => handleVerify(item, e.target.value)}
                   >
-                    {EFFECTIVENESS_OPTIONS.map((opt) => (
+                    {EFFECTIVENESS_OPTIONS.filter(
+                      (opt) => isReviewer || opt.value !== "verified_effective"
+                    ).map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -351,7 +353,12 @@ export default function ControlAnalysisPage() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    disabled={savingId === item.id}
+                    disabled={savingId === item.id || !isReviewer}
+                    title={
+                      isReviewer
+                        ? "Requires operational evidence notes"
+                        : "Requires Reviewer or Administrator role"
+                    }
                     onClick={() => handleVerify(item, "verified_effective")}
                   >
                     <ShieldCheck size={14} /> Verify Effective

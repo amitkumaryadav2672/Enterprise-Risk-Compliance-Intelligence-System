@@ -90,8 +90,8 @@ export default function App() {
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
-          <Route path="/assessments" element={<RiskAssessmentPage />} />
-          <Route path="/controls" element={<ControlAnalysisPage />} />
+          <Route path="/assessments" element={<RiskAssessmentPage user={user} />} />
+          <Route path="/controls" element={<ControlAnalysisPage user={user} />} />
           <Route path="/heatmap" element={<RiskHeatmapPage />} />
           <Route path="/governance" element={<ModelGovernancePage />} />
           <Route path="/approvals" element={<ApprovalsPage user={user} />} />

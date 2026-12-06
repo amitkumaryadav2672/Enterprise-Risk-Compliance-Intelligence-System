@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.models import SchemaMigration
 from app.services.control_service import evaluate_control_five_elements
-from tests.conftest import register_and_get_headers
+from tests.conftest import create_privileged_headers, register_and_get_headers
 
 
 def _make_pdf(text: str) -> bytes:
@@ -77,6 +77,22 @@ def test_internal_control_gap_analysis_isolation_and_verification(client, monkey
                     "control_classification": "not_mentioned_in_policy",
                     "recommended_action": "Publish an AI Model Governance standard.",
                 },
+                {
+                    "control_name": "Firewall Change Authorization",
+                    "control_description": "Verify firewall changes are owned, periodic, approved, logged, and remediated.",
+                    "control_category": "Technology Risk",
+                    "control_owner": "IT Security",
+                    "review_frequency": "quarterly",
+                    "expected_requirements": ["Owner", "Frequency", "Approver", "Evidence", "Remediation"],
+                    "identified_gaps": [],
+                    "policy_evidence": (
+                        "IT Security reviews privileged access quarterly, approved by the Department Manager, "
+                        "retains audit log evidence, and revokes unauthorized access immediately."
+                    ),
+                    "control_classification": "incomplete_control_documentation",
+                    "ai_confidence": "high",
+                    "recommended_action": "Verify Jira tickets during operational audit.",
+                },
             ],
         },
     )
@@ -85,8 +101,15 @@ def test_internal_control_gap_analysis_isolation_and_verification(client, monkey
     client.cookies.clear()
     headers_b, _ = register_and_get_headers(client, email="ctrl_b@example.com")
     client.cookies.clear()
+    reviewer_headers, _ = create_privileged_headers(
+        client, name="Control Reviewer", email="ctrl_rev@example.com", role="reviewer"
+    )
 
-    pdf_bytes = _make_pdf("Employee access permissions should be reviewed periodically.")
+    pdf_bytes = _make_pdf(
+        "Employee access permissions should be reviewed periodically. "
+        "IT Security reviews privileged access quarterly, approved by the Department Manager, "
+        "retains audit log evidence, and revokes unauthorized access immediately."
+    )
     up = client.post(
         "/api/v1/documents/upload?auto_analyze=false",
         headers=headers_a,
@@ -101,35 +124,64 @@ def test_internal_control_gap_analysis_isolation_and_verification(client, monkey
     res = client.post(f"/api/v1/controls/analyze/{doc_id}", headers=headers_a, json={})
     assert res.status_code == 200, res.text
     body = res.json()
-    assert body["controls_assessed"] == 2
+    assert body["controls_assessed"] == 3
 
     items = {c["control_category"]: c for c in body["assessments"]}
     ds = items["Data Security"]
     # AI must NOT be allowed to auto-certify verified_effective
-    assert ds["control_classification"] == "incomplete_control"
+    assert ds["control_classification"] == "incomplete_control_documentation"
     assert ds["effectiveness_status"] == "incomplete"
     assert ds["completeness_score"] == 0
     assert ds["supporting_page_number"] == 1
+    assert ds["process_name"] == "Information & Data Security"
     assert any("periodically" in g.lower() for g in ds["identified_gaps"])
 
     ai_ctrl = items["AI and Model"]
     assert ai_ctrl["control_classification"] == "not_mentioned_in_policy"
     assert ai_ctrl["effectiveness_status"] == "undocumented"
 
+    # Policy with all 5 elements documented gets 'documented_sufficiently' (NOT verified_effective!)
+    tech_ctrl = items["Technology"]
+    assert tech_ctrl["control_classification"] == "documented_sufficiently"
+    assert tech_ctrl["effectiveness_status"] == "documented"
+    assert tech_ctrl["control_owner"] == "IT Security"
+    assert tech_ctrl["review_frequency"] == "quarterly"
+    assert tech_ctrl["ai_confidence"] == "high"
+
     # Cross-user verification blocked
     assert (
         client.patch(
             f"/api/v1/controls/{ds['id']}/verify",
             headers=headers_b,
-            json={"effectiveness_status": "verified_effective"},
+            json={"effectiveness_status": "verified_effective", "reviewer_notes": "Evidence"},
         ).status_code
         == 403
     )
 
-    # Authorized owner verifies operating effectiveness
+    # Risk analyst (non-reviewer) cannot mark verified_effective even on own document
+    assert (
+        client.patch(
+            f"/api/v1/controls/{ds['id']}/verify",
+            headers=headers_a,
+            json={"effectiveness_status": "verified_effective", "reviewer_notes": "Self check"},
+        ).status_code
+        == 403
+    )
+
+    # Reviewer cannot mark verified_effective without operational evidence notes
+    assert (
+        client.patch(
+            f"/api/v1/controls/{ds['id']}/verify",
+            headers=reviewer_headers,
+            json={"effectiveness_status": "verified_effective", "reviewer_notes": "   "},
+        ).status_code
+        == 400
+    )
+
+    # Independent Reviewer verifies operating effectiveness with evidence notes
     verified = client.patch(
         f"/api/v1/controls/{ds['id']}/verify",
-        headers=headers_a,
+        headers=reviewer_headers,
         json={
             "effectiveness_status": "verified_effective",
             "reviewer_notes": "Confirmed Q1 access review tickets in Jira.",
@@ -138,6 +190,7 @@ def test_internal_control_gap_analysis_isolation_and_verification(client, monkey
     assert verified.status_code == 200
     assert verified.json()["effectiveness_status"] == "verified_effective"
     assert verified.json()["control_classification"] == "verified_effective"
+    assert verified.json()["review_status"] == "approved"
     assert verified.json()["verified_at"] is not None
 
     # Migration version recorded

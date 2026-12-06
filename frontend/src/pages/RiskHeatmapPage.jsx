@@ -1,20 +1,16 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, Grid3x3, History } from "lucide-react";
-import { getRiskHeatmap } from "../services/api";
+import { getRiskHeatmap, listProcesses } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
+import {
+  REVIEW_STATUSES_FILTER,
+  RISK_CATEGORIES_FILTER,
+  RISK_SEVERITIES_FILTER,
+} from "../constants/platform";
 
-const CATEGORIES = [
-  "All",
-  "Operational",
-  "Financial",
-  "Compliance",
-  "Data Security",
-  "Technology",
-  "AI and Model",
-  "Third-Party",
-];
-const SEVERITIES = ["All", "Critical", "High", "Medium", "Low"];
-const STATUSES = ["All", "pending_review", "approved", "modified", "rejected", "changes_requested"];
+const CATEGORIES = RISK_CATEGORIES_FILTER;
+const SEVERITIES = RISK_SEVERITIES_FILTER;
+const STATUSES = REVIEW_STATUSES_FILTER;
 
 function cellColor(severity, activeCount) {
   const colors = {
@@ -33,6 +29,8 @@ function cellColor(severity, activeCount) {
 
 export default function RiskHeatmapPage() {
   const [data, setData] = useState(null);
+  const [processes, setProcesses] = useState([]);
+  const [processFilter, setProcessFilter] = useState("All");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [severityFilter, setSeverityFilter] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -41,8 +39,15 @@ export default function RiskHeatmapPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
+    listProcesses()
+      .then((rows) => setProcesses(rows || []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     setLoading(true);
     getRiskHeatmap({
+      processId: processFilter,
       riskCategory: categoryFilter,
       riskLevel: severityFilter,
       status: statusFilter,
@@ -54,7 +59,7 @@ export default function RiskHeatmapPage() {
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [categoryFilter, severityFilter, statusFilter]);
+  }, [processFilter, categoryFilter, severityFilter, statusFilter]);
 
   const bySeverity = data?.by_severity || {};
   const byCategory = Object.entries(data?.by_category || {});
@@ -117,6 +122,19 @@ export default function RiskHeatmapPage() {
             <Grid3x3 size={18} /> Interactive 5×5 Risk Heatmap (Likelihood × Impact)
           </h2>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <select
+              className="select"
+              style={{ width: "auto" }}
+              value={processFilter}
+              onChange={(e) => setProcessFilter(e.target.value)}
+            >
+              <option value="All">Process: All</option>
+              {processes.map((p) => (
+                <option key={p.id} value={String(p.id)}>
+                  Process: {p.process_name}
+                </option>
+              ))}
+            </select>
             <select
               className="select"
               style={{ width: "auto" }}

@@ -129,6 +129,7 @@ class RiskAssessmentOut(BaseModel):
     id: int
     document_id: int
     document_name: str = ""
+    process_id: int | None = None
     process_name: str | None = None
     process_domain: str | None = None
     risk_title: str | None = None
@@ -169,6 +170,7 @@ class RiskAssessmentOut(BaseModel):
     control_gaps: list[ControlGapOut] = Field(default_factory=list)
     recommendations: list[RecommendationOut] = Field(default_factory=list)
     approvals: list[ReviewApprovalOut] = Field(default_factory=list)
+    linked_control_ids: list[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -222,3 +224,27 @@ class RiskHeatmapResponse(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     decision: ApprovalDecision
     review_comments: str | None = Field(default=None, max_length=2000)
+
+
+class RiskCategoryMeta(BaseModel):
+    id: int
+    name: str
+    display_name: str
+    description: str
+    default_process_name: str
+
+
+class SeverityBandMeta(BaseModel):
+    label: str
+    min_score: int
+    max_score: int
+    color_token: str
+
+
+class RiskMetadataResponse(BaseModel):
+    categories: list[RiskCategoryMeta]
+    severity_bands: list[SeverityBandMeta]
+    review_statuses: list[str]
+    treatment_statuses: list[str]
+    gap_classifications: list[str]
+    residual_calculation_documentation: dict[str, str]

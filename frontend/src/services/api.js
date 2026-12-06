@@ -214,26 +214,46 @@ export function askAssistant({ question, documentId, history = [], topK = 5 }) {
   });
 }
 
+export function getRiskMetadata() {
+  return request("/api/v1/risks/metadata");
+}
+
 export function listRisks({
   documentId = null,
+  processId = null,
   riskCategory = "",
   riskLevel = "",
   status = "",
+  treatmentStatus = "",
 } = {}) {
   const params = new URLSearchParams();
   if (documentId) params.set("document_id", String(documentId));
+  if (processId && processId !== "All") params.set("process_id", String(processId));
   if (riskCategory && riskCategory !== "All") params.set("risk_category", riskCategory);
   if (riskLevel && riskLevel !== "All") params.set("risk_level", riskLevel);
   if (status && status !== "All") params.set("status", status);
+  if (treatmentStatus && treatmentStatus !== "All") {
+    params.set("treatment_status", treatmentStatus);
+  }
   const qs = params.toString();
   return request(`/api/v1/risks${qs ? `?${qs}` : ""}`);
 }
 
-export function getRiskHeatmap({ riskCategory = "", riskLevel = "", status = "" } = {}) {
+export function getRiskHeatmap({
+  processId = null,
+  riskCategory = "",
+  riskLevel = "",
+  status = "",
+  treatmentStatus = "",
+} = {}) {
   const params = new URLSearchParams();
+  if (processId && processId !== "All") params.set("process_id", String(processId));
   if (riskCategory && riskCategory !== "All") params.set("risk_category", riskCategory);
   if (riskLevel && riskLevel !== "All") params.set("risk_level", riskLevel);
   if (status && status !== "All") params.set("status", status);
+  if (treatmentStatus && treatmentStatus !== "All") {
+    params.set("treatment_status", treatmentStatus);
+  }
   const qs = params.toString();
   return request(`/api/v1/risks/heatmap${qs ? `?${qs}` : ""}`);
 }
@@ -259,11 +279,13 @@ export function reviewRiskAssessment(assessmentId, payload) {
 
 export function listControlAssessments({
   documentId = null,
+  processId = null,
   controlCategory = "",
   effectivenessStatus = "",
 } = {}) {
   const params = new URLSearchParams();
   if (documentId) params.set("document_id", String(documentId));
+  if (processId && processId !== "All") params.set("process_id", String(processId));
   if (controlCategory && controlCategory !== "All") {
     params.set("control_category", controlCategory);
   }
@@ -272,6 +294,57 @@ export function listControlAssessments({
   }
   const qs = params.toString();
   return request(`/api/v1/controls${qs ? `?${qs}` : ""}`);
+}
+
+export function listProcesses(riskDomain = "") {
+  const params = new URLSearchParams();
+  if (riskDomain && riskDomain !== "All") params.set("risk_domain", riskDomain);
+  const qs = params.toString();
+  return request(`/api/v1/processes${qs ? `?${qs}` : ""}`);
+}
+
+export function createProcess({ processName, riskDomain, description }) {
+  return request("/api/v1/processes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      process_name: processName,
+      risk_domain: riskDomain || null,
+      description: description || "",
+    }),
+  });
+}
+
+export function assignRiskToProcess(processId, riskId) {
+  return request(`/api/v1/processes/${processId}/risks/${riskId}`, {
+    method: "PATCH",
+  });
+}
+
+export function listRiskControlMappings({ riskId = null, controlAssessmentId = null } = {}) {
+  const params = new URLSearchParams();
+  if (riskId) params.set("risk_id", String(riskId));
+  if (controlAssessmentId) params.set("control_assessment_id", String(controlAssessmentId));
+  const qs = params.toString();
+  return request(`/api/v1/processes/mappings${qs ? `?${qs}` : ""}`);
+}
+
+export function createRiskControlMapping({ riskId, controlAssessmentId, notes = "" }) {
+  return request("/api/v1/processes/mappings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      risk_id: Number(riskId),
+      control_assessment_id: Number(controlAssessmentId),
+      notes: notes || null,
+    }),
+  });
+}
+
+export function deleteRiskControlMapping(mappingId) {
+  return request(`/api/v1/processes/mappings/${mappingId}`, {
+    method: "DELETE",
+  });
 }
 
 export function analyzeDocumentControls(documentId, focusCategory = "") {

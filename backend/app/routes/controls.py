@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import Document, User
 from app.schemas.control import (
@@ -9,7 +10,7 @@ from app.schemas.control import (
     ControlAssessmentOut,
     ControlVerifyRequest,
 )
-from app.services.auth_service import ensure_document_access, get_current_user
+from app.services.auth_service import ensure_document_access, get_current_user, scoped_owner_id
 from app.services.control_service import (
     analyze_document_controls,
     list_control_assessments,
@@ -27,20 +28,26 @@ router = APIRouter(prefix="/api/v1/controls", tags=["Internal Control Analysis"]
 )
 def get_controls(
     document_id: int | None = Query(default=None),
+    process_id: int | None = Query(default=None),
     control_category: str | None = Query(default=None),
     effectiveness_status: str | None = Query(default=None),
+    limit: int = Query(default=get_settings().default_page_limit, ge=1, le=get_settings().max_page_limit),
+    offset: int = Query(default=0, ge=0),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ControlAssessmentOut]:
     if document_id is not None:
         ensure_document_access(db.get(Document, document_id), current_user)
-    owner_filter = None if current_user.role == "admin" else current_user.id
+    owner_filter = None if current_user.role.lower() in {"admin", "reviewer"} else scoped_owner_id(current_user)
     return list_control_assessments(
         db=db,
         owner_user_id=owner_filter,
         document_id=document_id,
+        process_id=process_id,
         control_category=control_category,
         effectiveness_status=effectiveness_status,
+        limit=limit,
+        offset=offset,
     )
 
 
