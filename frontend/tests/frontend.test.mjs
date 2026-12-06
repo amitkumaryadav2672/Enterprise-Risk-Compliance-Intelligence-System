@@ -36,7 +36,7 @@ test("frontend source never exposes secrets or stores auth tokens in browser sto
   }
 });
 
-test("App.jsx defines all 8 required application routes", () => {
+test("App.jsx defines all required application routes", () => {
   const appCode = fs.readFileSync(path.join(SRC_ROOT, "App.jsx"), "utf8");
   const expectedRoutes = [
     "/login",
@@ -45,7 +45,12 @@ test("App.jsx defines all 8 required application routes", () => {
     "/documents",
     "/assistant",
     "/assessments",
+    "/controls",
+    "/heatmap",
+    "/governance",
+    "/approvals",
     "/reports",
+    "/audit-logs",
     "/profile",
   ];
   for (const route of expectedRoutes) {
@@ -58,6 +63,7 @@ test("api.js uses HttpOnly cookie credentials and CSRF protection", () => {
   assert.ok(apiCode.includes('credentials: "include"'), "api.js must send credentials: include");
   assert.ok(apiCode.includes("X-CSRF-Token"), "api.js must attach X-CSRF-Token header");
   assert.ok(apiCode.includes("/api/v1/documents/${documentId}/simplify"), "api.js must expose simplify endpoint");
+  assert.ok(apiCode.includes("/api/v1/reports/export/pdf"), "api.js must expose PDF report export endpoint");
 });
 
 test("vercel.json provides SPA rewrite fallback", () => {

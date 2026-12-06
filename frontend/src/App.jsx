@@ -7,7 +7,12 @@ import DashboardPage from "./pages/DashboardPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import AssistantPage from "./pages/AssistantPage";
 import RiskAssessmentPage from "./pages/RiskAssessmentPage";
+import ControlAnalysisPage from "./pages/ControlAnalysisPage";
+import RiskHeatmapPage from "./pages/RiskHeatmapPage";
+import ModelGovernancePage from "./pages/ModelGovernancePage";
+import ApprovalsPage from "./pages/ApprovalsPage";
 import ReportsPage from "./pages/ReportsPage";
+import AuditLogsPage from "./pages/AuditLogsPage";
 import ProfilePage from "./pages/ProfilePage";
 import { getCurrentUser, logoutUser } from "./services/api";
 
@@ -86,7 +91,12 @@ export default function App() {
           <Route path="/documents" element={<DocumentsPage />} />
           <Route path="/assistant" element={<AssistantPage />} />
           <Route path="/assessments" element={<RiskAssessmentPage />} />
+          <Route path="/controls" element={<ControlAnalysisPage />} />
+          <Route path="/heatmap" element={<RiskHeatmapPage />} />
+          <Route path="/governance" element={<ModelGovernancePage />} />
+          <Route path="/approvals" element={<ApprovalsPage user={user} />} />
           <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/audit-logs" element={<AuditLogsPage />} />
           <Route
             path="/profile"
             element={

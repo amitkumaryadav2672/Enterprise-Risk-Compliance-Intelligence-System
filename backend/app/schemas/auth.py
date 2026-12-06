@@ -27,6 +27,21 @@ class UserRegisterRequest(BaseModel):
     password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
     remember_me: bool = False
+    role: str | None = None
+
+    @field_validator("role")
+    @classmethod
+    def prevent_privileged_self_assignment(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        normalized = v.strip().lower()
+        if normalized in ("admin", "administrator", "reviewer"):
+            raise ValueError(
+                "Public registration cannot assign Administrator or Reviewer roles."
+            )
+        if normalized not in ("risk_analyst", "consultant"):
+            raise ValueError("Unsupported self-registration role.")
+        return normalized
 
     @field_validator("name")
     @classmethod
@@ -120,3 +135,15 @@ class AuthTokenResponse(BaseModel):
 
 class LogoutResponse(BaseModel):
     message: str
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: str = Field(..., min_length=4, max_length=40)
+
+    @field_validator("role")
+    @classmethod
+    def validate_role(cls, v: str) -> str:
+        normalized = v.strip().lower()
+        if normalized not in ("admin", "reviewer", "risk_analyst", "consultant"):
+            raise ValueError("Role must be one of: admin, reviewer, risk_analyst, consultant.")
+        return normalized

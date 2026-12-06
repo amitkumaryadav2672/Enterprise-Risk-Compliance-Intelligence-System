@@ -9,8 +9,18 @@ import {
 } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
 
-const CATEGORIES = ["All", "Data Security", "Financial", "Third-Party", "Operational", "Compliance"];
+const CATEGORIES = [
+  "All",
+  "Operational",
+  "Financial",
+  "Compliance",
+  "Data Security",
+  "Technology",
+  "AI and Model",
+  "Third-Party",
+];
 const LEVELS = ["All", "Critical", "High", "Medium", "Low"];
+const STATUSES = ["All", "pending_review", "approved", "modified", "rejected"];
 const EFFECTIVENESS_OPTIONS = [
   { value: "not_evaluated", label: "Not Evaluated" },
   { value: "ineffective", label: "Ineffective (Controls Missing/Failing)" },
@@ -28,6 +38,7 @@ export default function RiskAssessmentPage() {
   const [assessments, setAssessments] = useState([]);
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [levelFilter, setLevelFilter] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
   const [notesDraft, setNotesDraft] = useState({});
   const [loading, setLoading] = useState(true);
   const [analyzing, setAnalyzing] = useState(false);
@@ -44,6 +55,7 @@ export default function RiskAssessmentPage() {
           documentId: filterDocId !== "All" ? Number(filterDocId) : null,
           riskCategory: categoryFilter,
           riskLevel: levelFilter,
+          status: statusFilter,
         }),
       ]);
       setDocuments(docs);
@@ -66,7 +78,7 @@ export default function RiskAssessmentPage() {
 
   useEffect(() => {
     loadAll();
-  }, [categoryFilter, levelFilter, filterDocId]);
+  }, [categoryFilter, levelFilter, statusFilter, filterDocId]);
 
   const handleAnalyze = async () => {
     if (!selectedDocId) {
@@ -235,6 +247,20 @@ export default function RiskAssessmentPage() {
             {LEVELS.map((lvl) => (
               <option key={lvl} value={lvl}>
                 {lvl === "All" ? "All Severities" : `${lvl} Risk`}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter by status"
+            className="select"
+            style={{ width: 165 }}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            {STATUSES.map((st) => (
+              <option key={st} value={st}>
+                {st === "All" ? "All Statuses" : st.replaceAll("_", " ")}
               </option>
             ))}
           </select>

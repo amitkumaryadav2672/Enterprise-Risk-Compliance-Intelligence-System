@@ -63,6 +63,11 @@ export default function DashboardPage() {
     (summary?.by_risk_level?.High || 0) + (summary?.by_risk_level?.Critical || 0);
   const pendingCount = summary?.by_status?.pending_review || 0;
   const approvedCount = summary?.by_status?.approved || 0;
+  const controlCount = summary?.control_assessments?.length ?? 0;
+  const verifiedControlsCount = (summary?.control_assessments || []).filter(
+    (c) => c.effectiveness_status === "verified_effective"
+  ).length;
+  const modelEvalCount = summary?.model_evaluations?.length ?? 0;
   const categories = Object.entries(summary?.by_category || {});
 
   return (
@@ -117,7 +122,43 @@ export default function DashboardPage() {
           <div className="stat-value" style={{ color: "var(--success)" }}>
             {loading ? "..." : `${approvedCount}/${summary?.total_assessments ?? 0}`}
           </div>
-          <div className="stat-note">Human-in-the-loop validated risks</div>
+          <div className="stat-note">
+            Controls: <strong>{controlCount}</strong> ({verifiedControlsCount} verified) • AI Models:{" "}
+            <strong>{modelEvalCount}</strong>
+          </div>
+        </div>
+      </div>
+
+      <div
+        className="card"
+        style={{
+          marginBottom: 16,
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 10,
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <div style={{ fontSize: 12, fontWeight: 700, color: "var(--text-muted)" }}>
+          PLATFORM WORKSPACES:
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <Link to="/controls" className="btn btn-secondary btn-sm">
+            Internal Controls ({controlCount}) <ArrowUpRight size={13} />
+          </Link>
+          <Link to="/heatmap" className="btn btn-secondary btn-sm">
+            5×5 Risk Heatmap <ArrowUpRight size={13} />
+          </Link>
+          <Link to="/governance" className="btn btn-secondary btn-sm">
+            AI Model Governance ({modelEvalCount}) <ArrowUpRight size={13} />
+          </Link>
+          <Link to="/approvals" className="btn btn-secondary btn-sm">
+            Approvals ({pendingCount} pending) <ArrowUpRight size={13} />
+          </Link>
+          <Link to="/audit-logs" className="btn btn-secondary btn-sm">
+            Audit Logs <ArrowUpRight size={13} />
+          </Link>
         </div>
       </div>
 
@@ -289,8 +330,8 @@ export default function DashboardPage() {
             <h2 className="card-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
               <History size={17} /> Recent Audit Activity
             </h2>
-            <Link to="/reports" className="btn btn-secondary btn-sm">
-              Full Report <ArrowUpRight size={14} />
+            <Link to="/audit-logs" className="btn btn-secondary btn-sm">
+              All Audit Logs <ArrowUpRight size={14} />
             </Link>
           </div>
 

@@ -300,6 +300,26 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
     return user
 
 
+def require_roles(*allowed_roles: str):
+    """Dependency factory enforcing RBAC roles for privileged endpoints."""
+    normalized_allowed = {r.lower() for r in allowed_roles}
+
+    def _checker(current_user: User = Depends(get_current_user)) -> User:
+        if current_user.role.lower() not in normalized_allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"This action requires one of roles: {', '.join(sorted(normalized_allowed))}.",
+            )
+        return current_user
+
+    return _checker
+
+
+def scoped_owner_id(current_user: User) -> int | None:
+    """Return None for admin (all records) or current_user.id for non-admin ownership filtering."""
+    return None if current_user.role.lower() == "admin" else current_user.id
+
+
 def ensure_document_access(document: Document | None, current_user: User) -> Document:
     """Verify document exists and belongs to current_user (unless admin)."""
     if document is None:

@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.models import AuditLog, Document, DocumentChunk, User
 from app.schemas.report import AuditLogOut, DocumentReportItem, ReportSummaryResponse
+from app.services.control_service import list_control_assessments
+from app.services.governance_service import list_model_evaluations
 from app.services.risk_service import list_risk_assessments
 
 
@@ -32,6 +34,8 @@ def generate_report_summary(db: Session, current_user: User) -> ReportSummaryRes
     total_chunks = sum(chunk_counts.values())
 
     assessments = list_risk_assessments(db, owner_user_id=owner_filter)
+    control_assessments = list_control_assessments(db, owner_user_id=owner_filter)
+    model_evaluations = list_model_evaluations(db, owner_user_id=owner_filter)
     level_counts = Counter({"Low": 0, "Medium": 0, "High": 0, "Critical": 0})
     category_counts: Counter[str] = Counter()
     status_counts = Counter({"pending_review": 0, "approved": 0, "rejected": 0, "modified": 0})
@@ -76,6 +80,8 @@ def generate_report_summary(db: Session, current_user: User) -> ReportSummaryRes
             for d in docs
         ],
         assessments=assessments,
+        control_assessments=control_assessments,
+        model_evaluations=model_evaluations,
         recent_audit_logs=[AuditLogOut.model_validate(row) for row in audit_rows],
     )
 

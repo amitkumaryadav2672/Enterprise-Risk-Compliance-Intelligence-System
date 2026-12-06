@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { Download, Printer, FileText, History } from "lucide-react";
-import { downloadMarkdownReport, getReportSummary } from "../services/api";
+import { downloadMarkdownReport, downloadPdfReport, getReportSummary } from "../services/api";
 import RiskBadge from "../components/RiskBadge";
 
 export default function ReportsPage() {
   const [summary, setSummary] = useState(null);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   useEffect(() => {
     getReportSummary()
@@ -39,6 +40,18 @@ export default function ReportsPage() {
     }
   };
 
+  const handleDownloadPdf = async () => {
+    setError("");
+    setExportingPdf(true);
+    try {
+      await downloadPdfReport();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div>
       {error && <div className="banner banner-error">{error}</div>}
@@ -49,13 +62,22 @@ export default function ReportsPage() {
             <h2 className="card-title">Enterprise Risk &amp; Compliance Summary Report</h2>
             <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-muted)" }}>
               Live PostgreSQL report across {summary?.total_documents ?? 0} document(s),{" "}
-              {summary?.total_chunks ?? 0} indexed chunk(s), and{" "}
-              {summary?.total_assessments ?? 0} risk assessment(s).
+              {summary?.total_assessments ?? 0} risk(s),{" "}
+              {summary?.control_assessments?.length ?? 0} control assessment(s), and{" "}
+              {summary?.model_evaluations?.length ?? 0} AI model evaluation(s).
             </p>
           </div>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleDownloadPdf}
+              disabled={exportingPdf}
+            >
+              <Download size={15} /> {exportingPdf ? "Generating PDF..." : "Download PDF Report"}
+            </button>
             <button type="button" className="btn btn-secondary" onClick={() => window.print()}>
-              <Printer size={15} /> Print / Save PDF
+              <Printer size={15} /> Print View
             </button>
             <button
               type="button"
@@ -67,7 +89,7 @@ export default function ReportsPage() {
             </button>
             <button
               type="button"
-              className="btn btn-primary"
+              className="btn btn-secondary"
               onClick={handleDownloadJson}
               disabled={!summary}
             >

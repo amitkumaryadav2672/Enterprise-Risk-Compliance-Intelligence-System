@@ -214,13 +214,28 @@ export function askAssistant({ question, documentId, history = [], topK = 5 }) {
   });
 }
 
-export function listRisks({ documentId = null, riskCategory = "", riskLevel = "" } = {}) {
+export function listRisks({
+  documentId = null,
+  riskCategory = "",
+  riskLevel = "",
+  status = "",
+} = {}) {
   const params = new URLSearchParams();
   if (documentId) params.set("document_id", String(documentId));
   if (riskCategory && riskCategory !== "All") params.set("risk_category", riskCategory);
   if (riskLevel && riskLevel !== "All") params.set("risk_level", riskLevel);
+  if (status && status !== "All") params.set("status", status);
   const qs = params.toString();
   return request(`/api/v1/risks${qs ? `?${qs}` : ""}`);
+}
+
+export function getRiskHeatmap({ riskCategory = "", riskLevel = "", status = "" } = {}) {
+  const params = new URLSearchParams();
+  if (riskCategory && riskCategory !== "All") params.set("risk_category", riskCategory);
+  if (riskLevel && riskLevel !== "All") params.set("risk_level", riskLevel);
+  if (status && status !== "All") params.set("status", status);
+  const qs = params.toString();
+  return request(`/api/v1/risks/heatmap${qs ? `?${qs}` : ""}`);
 }
 
 export function analyzeDocumentRisks(documentId, processName = "") {
@@ -236,6 +251,42 @@ export function analyzeDocumentRisks(documentId, processName = "") {
 
 export function reviewRiskAssessment(assessmentId, payload) {
   return request(`/api/v1/risks/${assessmentId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listControlAssessments({
+  documentId = null,
+  controlCategory = "",
+  effectivenessStatus = "",
+} = {}) {
+  const params = new URLSearchParams();
+  if (documentId) params.set("document_id", String(documentId));
+  if (controlCategory && controlCategory !== "All") {
+    params.set("control_category", controlCategory);
+  }
+  if (effectivenessStatus && effectivenessStatus !== "All") {
+    params.set("effectiveness_status", effectivenessStatus);
+  }
+  const qs = params.toString();
+  return request(`/api/v1/controls${qs ? `?${qs}` : ""}`);
+}
+
+export function analyzeDocumentControls(documentId, focusCategory = "") {
+  return request(`/api/v1/controls/analyze/${documentId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      focus_category: focusCategory || null,
+      replace_existing: true,
+    }),
+  });
+}
+
+export function verifyControlAssessment(assessmentId, payload) {
+  return request(`/api/v1/controls/${assessmentId}/verify`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
@@ -258,4 +309,89 @@ export async function downloadMarkdownReport() {
   link.download = "enterprise-risk-report.md";
   link.click();
   URL.revokeObjectURL(url);
+}
+
+export function listModelEvaluations() {
+  return request("/api/v1/governance/evaluations");
+}
+
+export function evaluateModelDataset({
+  file,
+  modelName,
+  modelVersion,
+  targetColumn,
+  predictionColumn,
+  protectedColumn,
+}) {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("model_name", modelName);
+  formData.append("model_version", modelVersion || "1.0");
+  formData.append("target_column", targetColumn || "y_true");
+  formData.append("prediction_column", predictionColumn || "y_pred");
+  if (protectedColumn && protectedColumn.trim()) {
+    formData.append("protected_column", protectedColumn.trim());
+  }
+  return request("/api/v1/governance/evaluate", {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export function updateGovernanceChecklist(itemId, payload) {
+  return request(`/api/v1/governance/checklist/${itemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export function downloadSampleGovernanceCsv() {
+  return request("/api/v1/governance/sample-csv", { rawResponse: true }).then(async (res) => {
+    const text = await res.text();
+    const blob = new Blob([text], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "sample_model_eval.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  });
+}
+
+export function listApprovalQueue(status = "") {
+  const qs = status && status !== "All" ? `?status=${encodeURIComponent(status)}` : "";
+  return request(`/api/v1/risks/approvals${qs}`);
+}
+
+export function submitApprovalDecision(assessmentId, { decision, reviewComments }) {
+  return request(`/api/v1/risks/${assessmentId}/decision`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      decision,
+      review_comments: reviewComments || null,
+    }),
+  });
+}
+
+export async function downloadPdfReport() {
+  const res = await request("/api/v1/reports/export/pdf", {
+    rawResponse: true,
+  });
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "enterprise-risk-report.pdf";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export function listAuditLogs({ action = "", resourceType = "", limit = 100 } = {}) {
+  const params = new URLSearchParams();
+  if (action && action !== "All") params.set("action", action);
+  if (resourceType && resourceType !== "All") params.set("resource_type", resourceType);
+  params.set("limit", String(limit));
+  return request(`/api/v1/audit-logs?${params.toString()}`);
 }

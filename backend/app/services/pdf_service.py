@@ -5,6 +5,8 @@ import fitz  # PyMuPDF
 from fastapi import HTTPException, UploadFile, status
 
 
+from app.services.upload_utils import validate_upload_bytes
+
 PDF_MAGIC_HEADER = b"%PDF-"
 
 
@@ -18,27 +20,14 @@ def read_and_validate_pdf_upload(
         (original_name, file_bytes, file_hash, file_size_bytes,
          page_count, extracted_text, is_scanned_or_empty)
     """
-    original_name = Path(upload_file.filename or "").name
-    if not original_name.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only PDF files (.pdf) are supported.",
-        )
-
-    content = upload_file.file.read()
+    original_name, content = validate_upload_bytes(
+        upload_file,
+        allowed_extensions=(".pdf",),
+        max_size_mb=max_size_mb,
+        file_label="PDF file",
+        invalid_type_detail="Only PDF files (.pdf) are supported.",
+    )
     file_size_bytes = len(content)
-    if file_size_bytes == 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Uploaded PDF file is empty.",
-        )
-
-    max_bytes = max_size_mb * 1024 * 1024
-    if file_size_bytes > max_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            detail=f"File exceeds maximum allowed size of {max_size_mb} MB.",
-        )
 
     if not content.startswith(PDF_MAGIC_HEADER):
         raise HTTPException(

@@ -1,6 +1,6 @@
-# GenAI-Powered Enterprise Risk & Compliance Intelligence System
+# GenAI-Powered Enterprise Risk, Compliance & AI Governance Platform
 
-An easy-to-use AI web application that helps teams **upload corporate policy or project PDFs, understand them in plain English, ask questions with exact page citations, find compliance risks, and generate executive audit reports**.
+An easy-to-use AI web application that helps teams **upload corporate policy or project PDFs, understand them in plain English, ask questions with exact page citations, identify enterprise & AI risks, run internal control gap analyses, evaluate ML models, manage human-in-the-loop approvals, and export executive PDF/Markdown/JSON audit reports**.
 
 It is designed around real **Enterprise Risk Consulting** workflows (such as those used in PwC Risk Consulting).
 
@@ -14,8 +14,10 @@ This application solves that by letting you:
 1. **Upload any PDF** (up to 10 MB) — or test instantly with 5 built-in sample enterprise policies.
 2. **Simplify complex PDFs into plain English** — get an executive summary, key rules, plain-language breakdown, and action items.
 3. **Chat with your documents (AI Assistant)** — ask questions and get answers backed by exact **`[Document Name, Page Number]`** citations.
-4. **Run AI Risk Assessments** — automatically identify risks across 5 key areas and calculate **Inherent Risk** (before controls) vs **Residual Risk** (after human review of existing controls).
-5. **Track & Export Reports** — monitor live risk scores on the Dashboard and download **Markdown** or **JSON** executive reports with a full audit log.
+4. **Run AI Risk Assessments & 5×5 Heatmap** — automatically identify risks across 7 domains (`Operational`, `Financial`, `Compliance`, `Data Security`, `Technology`, `Third-Party`, `AI and Model`), map them to business processes, track **Inherent Risk** vs **Residual Risk**, and visualize findings on a **5×5 Risk Heatmap**.
+5. **Analyze Internal Controls** — evaluate corporate policies against 5 core control elements (owner, frequency, approver, evidence, exception handling), clearly separating documented gaps, unmentioned controls, and human-verified effective controls.
+6. **Evaluate AI & ML Models** — upload evaluation CSVs to compute real `scikit-learn` / `pandas` performance, data quality, strict evidence-gated fairness, and feature-importance explainability metrics alongside a 10-point governance checklist.
+7. **Human-in-the-Loop Approvals & Audit Trail** — enforce RBAC (`risk_analyst`, `reviewer`, `admin`), record approval decisions (`approved`, `rejected`, `changes_requested`), view live audit logs, and export **PDF**, **Markdown**, or **JSON** executive reports.
 
 ---
 
@@ -29,7 +31,8 @@ This application solves that by letting you:
   - **Risk Score Formula:** `Likelihood (1–5) × Impact (1–5)`
   - **Severity Levels:** `1–4` Low | `5–9` Medium | `10–16` High | `17–25` Critical
   - **Inherent vs. Residual Risk:** AI suggests the initial (Inherent) risk, and **Residual Risk** is only calculated after a consultant evaluates whether internal controls are `ineffective`, `partially_effective`, or `effective`.
-- **Audit Trail & Executive Exports:** Logs key actions (`audit_logs`) and lets you export reports in **Markdown** or **JSON**.
+- **Audit Trail & Executive Exports:** Logs key actions (`audit_logs`) with a dedicated Audit Logs view and exports reports in **PDF (PyMuPDF)**, **Markdown**, or **JSON**.
+- **Versioned Additive Migrations:** Safely evolves PostgreSQL schema via `schema_migrations` (`v001`–`v006`) without deleting existing data.
 
 ---
 
@@ -56,7 +59,7 @@ This application solves that by letting you:
 | Layer | Technologies Used |
 | --- | --- |
 | **Frontend** | React `18.3.1`, Vite `6.0.5`, React Router DOM `6.28.0`, Lucide React `0.468.0` |
-| **Backend** | Python `3.12.10`, FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, SQLAlchemy `2.0.36`, PyMuPDF `1.25.1` |
+| **Backend** | Python `3.12.10`, FastAPI `0.115.6`, Uvicorn `0.34.0`, Pydantic `2.10.4`, SQLAlchemy `2.0.36`, PyMuPDF `1.25.1`, `numpy`, `pandas`, `scikit-learn` |
 | **Database** | PostgreSQL (`pgvector 0.3.6` with automatic `JSONB` + NumPy cosine similarity fallback) |
 | **AI & RAG** | Google Gemini REST API (`gemini-embedding-001` for embeddings, `gemini-3-flash-preview` with fallback) + custom Python RAG |
 | **Security** | `PBKDF2-HMAC-SHA256` (`310,000` iterations), `HttpOnly` session cookies, `X-CSRF-Token` protection, DB-backed login rate limiting, token revocation on logout |
@@ -71,14 +74,14 @@ GenAI-Powered Project/
 ├── backend/                  # FastAPI API, database models, PDF/RAG/Risk services, Pytest suite
 │   ├── api/index.py          # Vercel serverless entry point
 │   ├── app/
-│   │   ├── routes/           # Auth, Documents, RAG Assistant, Risks, Reports, Health endpoints
-│   │   ├── services/         # Gemini client, PyMuPDF extractor, RAG, Risk, Simplifier, Auth
-│   │   ├── models/           # 8 PostgreSQL tables (users, documents, chunks, risks, audit logs, etc.)
+│   │   ├── routes/           # Auth, Documents, RAG, Risks, Controls, Governance, Reports, Audit, Health endpoints
+│   │   ├── services/         # Gemini, PyMuPDF, RAG, Risk & Scoring, Controls, Governance (ML), PDF Reports, Auth
+│   │   ├── models/           # 15 PostgreSQL tables (users, documents, chunks, risks, controls, ML evals, approvals, audit_logs, migrations)
 │   │   └── schemas/          # Pydantic request/response validation schemas
 │   ├── tests/                # Automated backend tests
 │   └── vercel.json           # Backend Vercel deployment config
-├── frontend/                 # React + Vite web app (8 pages)
-│   ├── src/pages/            # Login, Signup, Dashboard, Documents, AI Assistant, Risks, Reports, Profile
+├── frontend/                 # React + Vite web app (13 routes / 10 navigation sections)
+│   ├── src/pages/            # Login, Signup, Dashboard, Documents, AI Assistant, Risk Assessment, Risk Heatmap, Controls, AI Governance, Approvals, Reports, Audit Logs, Profile
 │   ├── src/services/api.js   # API client with cookie + CSRF handling
 │   └── vercel.json           # Frontend SPA routing config for Vercel
 ├── sample_documents/         # 5 ready-to-use sample enterprise policy PDFs
@@ -161,4 +164,4 @@ This project is set up to deploy the **Frontend** and **Backend** as two separat
 
 - **Image-Only / Scanned PDFs:** Automatically detected and flagged (`scanned_or_empty`) rather than guessing text; OCR is not enabled.
 - **Upload Size:** PDFs are capped at `10 MB` and stored in PostgreSQL (`BYTEA`) so uploads persist across serverless deployments.
-- **Database Schema Updates:** Startup handles safe additive column migrations automatically; major table restructures in production should use Alembic.
+- **Database Schema Updates:** Startup handles safe versioned additive migrations automatically via `schema_migrations` (`v001`–`v006`); destructive schema changes in production should use Alembic.

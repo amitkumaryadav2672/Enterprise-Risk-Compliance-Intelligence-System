@@ -347,3 +347,270 @@ def test_unhandled_500_preserves_cors_headers():
     assert resp.headers.get("access-control-allow-origin") == (
         "https://enterprise-risk-compliance-intellig.vercel.app"
     )
+
+
+def test_phase2_enterprise_risk_categories_evidence_process_mapping_and_migrations(client, monkeypatch):
+    from sqlalchemy import select
+    from app.database import SessionLocal
+    from app.models import RiskCategoryRecord, SchemaMigration
+
+    monkeypatch.setattr(
+        "app.services.embedding_service.embed_texts",
+        lambda texts, task_type="RETRIEVAL_DOCUMENT": [[0.8, 0.2, 0.0] for _ in texts],
+    )
+    monkeypatch.setattr(
+        "app.services.risk_service.generate_json",
+        lambda system_prompt, user_prompt, temperature=0.1: {
+            "summary": "Technology and AI governance gaps identified.",
+            "findings": [
+                {
+                    "risk_title": "Unpatched Legacy Endpoint Risk",
+                    "risk_category": "Technology Risk",
+                    "risk_description": "Cloud laptops lack enforced patch SLAs and MFA.",
+                    "evidence": "Employees may connect to company cloud apps without VPN.",
+                    "potential_business_impact": "Unauthorized access to corporate cloud systems.",
+                    "suggested_mitigation": "Enforce MFA and device compliance checks.",
+                    "control_gaps": [
+                        {
+                            "gap_description": "Patch SLA is not mentioned in the policy.",
+                            "gap_classification": "not_mentioned_in_policy",
+                            "is_confirmed": False,
+                        },
+                        {
+                            "gap_description": "AI tried to mark operating effectiveness verified.",
+                            "gap_classification": "verified_effective",
+                            "is_confirmed": True,
+                        },
+                    ],
+                    "recommendations": [
+                        {"recommendation": "Enable conditional access MFA.", "priority": "high"}
+                    ],
+                    "likelihood": 4,
+                    "impact": 4,
+                    "confidence": "high",
+                },
+                {
+                    "risk_title": "AI Model Fairness Review Missing",
+                    "risk_category": "AI and Model",
+                    "risk_description": "Credit scoring ML model deployed without bias validation.",
+                    "supporting_page_number": 1,
+                    "evidence": "Automated ML decisions run without fairness audits.",
+                    "potential_business_impact": "Discriminatory model outputs and regulatory exposure.",
+                    "suggested_mitigation": "Establish pre-release bias and explainability checks.",
+                    "control_gaps": [
+                        {
+                            "gap_description": "Periodic review lacks owner and frequency.",
+                            "gap_classification": "incomplete_control",
+                            "is_confirmed": True,
+                        }
+                    ],
+                    "recommendations": [
+                        {"recommendation": "Run fairness evaluation before release.", "priority": "critical"}
+                    ],
+                    "likelihood": 3,
+                    "impact": 5,
+                    "confidence": "medium",
+                },
+            ],
+        },
+    )
+
+    headers, _ = register_and_get_headers(client, email="phase2@example.com")
+    pdf_bytes = _make_pdf(
+        "Employees may connect to company cloud apps without VPN. "
+        "Automated ML decisions run without fairness audits."
+    )
+    up = client.post(
+        "/api/v1/documents/upload?auto_analyze=false",
+        headers=headers,
+        files={"file": ("tech_ai_policy.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["id"]
+
+    res = client.post(f"/api/v1/risks/analyze/{doc_id}", headers=headers, json={})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["findings_created"] == 2
+
+    by_cat = {item["risk_category"]: item for item in body["assessments"]}
+    assert "Technology" in by_cat
+    assert "AI and Model" in by_cat
+
+    tech = by_cat["Technology"]
+    assert tech["risk_category_display"] == "Technology Risk"
+    assert tech["risk_title"] == "Unpatched Legacy Endpoint Risk"
+    assert tech["supporting_page_number"] == 1
+    assert tech["process_name"] == "Enterprise IT & Infrastructure"
+    assert tech["process_domain"] == "Technology"
+    assert tech["treatment_status"] == "not_started"
+    assert tech["created_by"] is not None
+    assert tech["potential_business_impact"] == "Unauthorized access to corporate cloud systems."
+    assert tech["suggested_mitigation"] == "Enforce MFA and device compliance checks."
+    gap_classes = {g["gap_classification"] for g in tech["control_gaps"]}
+    assert "not_mentioned_in_policy" in gap_classes
+    # AI must never unilaterally certify verified operating effectiveness.
+    assert "verified_effective" not in gap_classes
+    assert "incomplete_control_documentation" in gap_classes
+
+    ai_risk = by_cat["AI and Model"]
+    assert ai_risk["process_name"] == "AI & Model Lifecycle Governance"
+    assert ai_risk["process_domain"] == "AI and Model"
+    assert ai_risk["control_gaps"][0]["gap_classification"] == "incomplete_control_documentation"
+
+    # Treatment status + residual calculation method check
+    treat_res = client.patch(
+        f"/api/v1/risks/{tech['id']}",
+        headers=headers,
+        json={
+            "status": "draft",
+            "treatment_status": "in_progress",
+            "treatment_owner": "SecOps Lead",
+            "treatment_plan": "Deploy MDM patch SLA enforcement",
+            "target_date": "2027-01-15",
+            "control_effectiveness": "effective",
+            "residual_likelihood": 2,
+            "residual_impact": 3,
+        },
+    )
+    assert treat_res.status_code == 200
+    treated = treat_res.json()
+    assert treated["status"] == "draft"
+    assert treated["treatment_status"] == "in_progress"
+    assert treated["residual_score"] == 6
+    assert treated["residual_calculation_method"] == "documented_effectiveness_reduction"
+
+    # Verify treatment audit event persisted via HTTP endpoint
+    audit_res = client.get("/api/v1/audit-logs?action=RISK_TREATMENT_UPDATED", headers=headers)
+    assert audit_res.status_code == 200
+    treat_logs = audit_res.json()
+    assert len(treat_logs) >= 1
+    assert treat_logs[0]["outcome"] == "success"
+    assert treat_logs[0]["metadata_json"]["treatment_status"] == "in_progress"
+
+    # Verify versioned migrations, 7 categories, and audit metadata redaction
+    from app.services.audit_service import sanitize_audit_metadata
+
+    sanitized = sanitize_audit_metadata({"password": "secret", "api_key": "xyz", "note": "ok"})
+    assert sanitized == {"password": "[REDACTED]", "api_key": "[REDACTED]", "note": "ok"}
+
+    db = SessionLocal()
+    try:
+        migrations = {
+            row.version: row for row in db.scalars(select(SchemaMigration)).all()
+        }
+        assert {
+            "v001_baseline_columns",
+            "v002_phase2_risk_and_process_mapping",
+            "v007_phase2_audit_treatment_and_mappings",
+        }.issubset(set(migrations.keys()))
+        assert migrations["v007_phase2_audit_treatment_and_mappings"].checksum is not None
+
+        cats = set(db.scalars(select(RiskCategoryRecord.name)).all())
+        assert {
+            "Operational",
+            "Financial",
+            "Compliance",
+            "Data Security",
+            "Technology",
+            "AI and Model",
+            "Third-Party",
+        }.issubset(cats)
+    finally:
+        db.close()
+
+
+def test_phase4_configurable_risk_scoring_engine_and_heatmap_endpoint(client, monkeypatch):
+    from fastapi import HTTPException
+    import pytest
+    from app.services.risk_scoring import (
+        RiskScoringConfig,
+        SeverityBand,
+        calculate_residual_risk,
+        calculate_risk_score,
+        compute_risk_level,
+    )
+
+    # Custom configurable thresholds work without hardcoded constants
+    custom_cfg = RiskScoringConfig(
+        severity_bands=(
+            SeverityBand("Low", 1, 5, "low"),
+            SeverityBand("Medium", 6, 12, "medium"),
+            SeverityBand("High", 13, 19, "high"),
+            SeverityBand("Critical", 20, 25, "critical"),
+        )
+    )
+    assert calculate_risk_score(4, 4) == 16
+    assert compute_risk_level(16) == "High"
+    assert compute_risk_level(16, config=custom_cfg) == "High"
+    assert compute_risk_level(18) == "Critical"
+    assert compute_risk_level(18, config=custom_cfg) == "High"
+
+    with pytest.raises(HTTPException) as exc_info:
+        calculate_residual_risk(4, 4, "not_evaluated")
+    assert exc_info.value.status_code == 400
+
+    res_l, res_i, res_score, res_lvl = calculate_residual_risk(
+        4, 4, "effective", explicit_residual_likelihood=2, explicit_residual_impact=2
+    )
+    assert (res_l, res_i, res_score, res_lvl) == (2, 2, 4, "Low")
+
+    # End-to-end /api/v1/risks/heatmap + status filter + treatment plan persistence
+    monkeypatch.setattr(
+        "app.services.embedding_service.embed_texts",
+        lambda texts, task_type="RETRIEVAL_DOCUMENT": [[0.8, 0.2, 0.0] for _ in texts],
+    )
+    monkeypatch.setattr(
+        "app.services.risk_service.generate_json",
+        lambda system_prompt, user_prompt, temperature=0.1: {
+            "summary": "Heatmap test findings.",
+            "findings": [
+                {
+                    "risk_title": "Critical Payment SoD Gap",
+                    "risk_category": "Financial",
+                    "risk_description": "Same person sets up and pays vendors.",
+                    "evidence": "Finance Coordinator enters vendor bank details and releases payments.",
+                    "likelihood": 5,
+                    "impact": 5,
+                    "confidence": "high",
+                }
+            ],
+        },
+    )
+
+    headers, _ = register_and_get_headers(client, email="heatmap@example.com")
+    pdf_bytes = _make_pdf("Finance Coordinator enters vendor bank details and releases payments.")
+    up = client.post(
+        "/api/v1/documents/upload?auto_analyze=false",
+        headers=headers,
+        files={"file": ("finance.pdf", pdf_bytes, "application/pdf")},
+    )
+    doc_id = up.json()["id"]
+    analyzed = client.post(f"/api/v1/risks/analyze/{doc_id}", headers=headers, json={})
+    risk_id = analyzed.json()["assessments"][0]["id"]
+
+    # Save treatment plan + review
+    patched = client.patch(
+        f"/api/v1/risks/{risk_id}",
+        headers=headers,
+        json={
+            "control_effectiveness": "ineffective",
+            "treatment_plan": "Enforce dual approval and callback verification.",
+            "treatment_owner": "Finance Controller",
+            "target_date": "2027-01-31",
+            "status": "modified",
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["treatment_plan"] == "Enforce dual approval and callback verification."
+
+    hm = client.get("/api/v1/risks/heatmap?status=modified", headers=headers)
+    assert hm.status_code == 200
+    hm_body = hm.json()
+    assert hm_body["total_risks"] == 1
+    assert hm_body["by_severity"]["Critical"] == 1
+    assert hm_body["by_category"]["Financial"] == 1
+    assert len(hm_body["matrix"]) == 25
+    cell_5_5 = next(c for c in hm_body["matrix"] if c["likelihood"] == 5 and c["impact"] == 5)
+    assert cell_5_5["count"] == 1
+    assert cell_5_5["severity"] == "Critical"

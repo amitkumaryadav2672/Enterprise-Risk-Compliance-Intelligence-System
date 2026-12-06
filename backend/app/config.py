@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     remember_me_ttl_seconds: int = 604_800
     max_login_attempts: int = 5
     login_lockout_seconds: int = 300
+    default_user_role: str = "risk_analyst"
+
+    # Centralized pagination, risk scoring, and ML governance bounds (no scattered hardcoding)
+    default_page_limit: int = 100
+    max_page_limit: int = 500
+    audit_recent_limit: int = 30
+    risk_min_scale: int = 1
+    risk_max_scale: int = 5
+    min_model_eval_rows: int = 5
+    fairness_min_subgroup_size: int = 5
 
     frontend_url: str = Field(
         default="",

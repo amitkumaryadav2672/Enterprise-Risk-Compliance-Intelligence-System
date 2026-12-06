@@ -6,7 +6,12 @@ import {
   FileText,
   MessageSquareText,
   AlertTriangle,
+  ClipboardCheck,
+  Grid3x3,
+  BrainCircuit,
+  Stamp,
   FileBarChart2,
+  History,
   UserCog,
   LogOut,
   RefreshCw,
@@ -30,9 +35,29 @@ const PAGE_META = {
     title: "Risk & Internal Control Assessment",
     subtitle: "Inherent vs Residual Risk scoring, control validation, and consultant review",
   },
+  "/controls": {
+    title: "Internal Control Gap Analysis",
+    subtitle: "5-element policy completeness checks and operating effectiveness verification",
+  },
+  "/heatmap": {
+    title: "5×5 Enterprise Risk Heatmap",
+    subtitle: "Configurable likelihood × impact scoring, category breakdown, and assessment history",
+  },
+  "/governance": {
+    title: "AI Model Risk & Governance",
+    subtitle: "Measured Scikit-learn & Pandas evaluation, fairness, explainability, and governance checklist",
+  },
+  "/approvals": {
+    title: "Human-in-the-Loop Approvals",
+    subtitle: "Role-based risk sign-off, change requests, reviewer comments, and decision audit trail",
+  },
   "/reports": {
     title: "Compliance & Audit Reports",
-    subtitle: "Executive risk intelligence reports with Markdown, JSON, and print export",
+    subtitle: "Stakeholder PDF, Markdown, and JSON reports across risks, controls, and AI governance",
+  },
+  "/audit-logs": {
+    title: "Audit Logs",
+    subtitle: "Immutable PostgreSQL audit history of uploads, AI analysis, approvals, and security events",
   },
   "/profile": {
     title: "Profile & Account Settings",
@@ -91,19 +116,34 @@ export default function Layout({ user, onLogout }) {
 
         <nav className="nav-list">
           <NavLink to="/dashboard" className="nav-link">
-            <LayoutDashboard size={17} /> Dashboard
+            <LayoutDashboard size={17} /> Overview Dashboard
           </NavLink>
           <NavLink to="/documents" className="nav-link">
-            <FileText size={17} /> Documents
+            <FileText size={17} /> Document Management
           </NavLink>
           <NavLink to="/assistant" className="nav-link">
             <MessageSquareText size={17} /> AI Assistant
           </NavLink>
           <NavLink to="/assessments" className="nav-link">
-            <AlertTriangle size={17} /> Risk Assessment
+            <AlertTriangle size={17} /> Enterprise Risk Register
+          </NavLink>
+          <NavLink to="/controls" className="nav-link">
+            <ClipboardCheck size={17} /> Internal Control Analysis
+          </NavLink>
+          <NavLink to="/heatmap" className="nav-link">
+            <Grid3x3 size={17} /> Risk Heatmap
+          </NavLink>
+          <NavLink to="/governance" className="nav-link">
+            <BrainCircuit size={17} /> AI Model Governance
+          </NavLink>
+          <NavLink to="/approvals" className="nav-link">
+            <Stamp size={17} /> Review and Approvals
           </NavLink>
           <NavLink to="/reports" className="nav-link">
             <FileBarChart2 size={17} /> Reports
+          </NavLink>
+          <NavLink to="/audit-logs" className="nav-link">
+            <History size={17} /> Audit Logs
           </NavLink>
           <NavLink to="/profile" className="nav-link">
             <UserCog size={17} /> Account Settings

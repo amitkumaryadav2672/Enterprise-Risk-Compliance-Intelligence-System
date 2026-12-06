@@ -1,6 +1,8 @@
 from datetime import datetime
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.control import ControlAssessmentOut
+from app.schemas.governance import AiModelEvaluationOut
 from app.schemas.risk import RiskAssessmentOut
 
 
@@ -12,7 +14,9 @@ class AuditLogOut(BaseModel):
     action: str
     resource_type: str
     resource_id: int | None = None
+    outcome: str = "success"
     details: str | None = None
+    metadata_json: dict | None = None
     created_at: datetime
 
 
@@ -35,4 +39,6 @@ class ReportSummaryResponse(BaseModel):
     by_status: dict[str, int]
     documents: list[DocumentReportItem]
     assessments: list[RiskAssessmentOut]
+    control_assessments: list[ControlAssessmentOut] = Field(default_factory=list)
+    model_evaluations: list[AiModelEvaluationOut] = Field(default_factory=list)
     recent_audit_logs: list[AuditLogOut]

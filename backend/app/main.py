@@ -6,8 +6,11 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.database import SessionLocal, init_db
+from app.routes.audit import router as audit_router
 from app.routes.auth import router as auth_router
+from app.routes.controls import router as controls_router
 from app.routes.documents import router as documents_router
+from app.routes.governance import router as governance_router
 from app.routes.health import router as health_router
 from app.routes.rag import router as rag_router
 from app.routes.reports import router as reports_router
@@ -69,7 +72,10 @@ def create_app() -> FastAPI:
     application.include_router(documents_router)
     application.include_router(rag_router)
     application.include_router(risks_router)
+    application.include_router(controls_router)
+    application.include_router(governance_router)
     application.include_router(reports_router)
+    application.include_router(audit_router)
     return application
 
 

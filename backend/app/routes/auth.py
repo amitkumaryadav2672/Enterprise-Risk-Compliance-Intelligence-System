@@ -14,6 +14,7 @@ from app.schemas.auth import (
     UserLoginRequest,
     UserProfile,
     UserRegisterRequest,
+    UserRoleUpdateRequest,
 )
 from app.services.auth_service import (
     CSRF_COOKIE_NAME,
@@ -25,6 +26,7 @@ from app.services.auth_service import (
     get_current_user,
     hash_password,
     record_failed_login,
+    require_roles,
     revoke_token_jti,
     set_auth_cookies,
     verify_password,
@@ -70,7 +72,7 @@ def register(
         name=payload.name.strip(),
         email=normalized_email,
         password_hash=hash_password(payload.password),
-        role="consultant",
+        role="risk_analyst",
         is_active=True,
     )
     db.add(user)
@@ -211,3 +213,43 @@ def change_password(
     db.commit()
     db.refresh(current_user)
     return _issue_session(current_user, response, remember_me=False)
+
+
+@router.get("/users", response_model=list[UserProfile])
+def list_users_for_admin(
+    admin_user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> list[UserProfile]:
+    """List platform users (Administrator only)."""
+    users = list(db.scalars(select(User).order_by(User.id.asc())).all())
+    return [UserProfile.model_validate(u) for u in users]
+
+
+@router.patch("/users/{user_id}/role", response_model=UserProfile)
+def assign_user_role(
+    user_id: int,
+    payload: UserRoleUpdateRequest,
+    admin_user: User = Depends(require_roles("admin")),
+    db: Session = Depends(get_db),
+) -> UserProfile:
+    """Assign a user's RBAC role (Administrator only)."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found.",
+        )
+    previous_role = target.role
+    target.role = payload.role
+    db.add(
+        AuditLog(
+            user_id=admin_user.id,
+            action="USER_ROLE_UPDATED",
+            resource_type="user",
+            resource_id=target.id,
+            details=f"Changed role of '{target.email}' from {previous_role} to {target.role}",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return UserProfile.model_validate(target)
