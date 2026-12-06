@@ -82,7 +82,9 @@ def extract_pdf_text_bytes(pdf_bytes: bytes) -> tuple[int, str]:
         page_count = len(doc)
         pages: list[str] = []
         for idx, page in enumerate(doc, start=1):
-            text = page.get_text("text").strip()
+            raw = page.get_text("text")
+            # Strip lone UTF-16 surrogates and null bytes from malformed PDF fonts.
+            text = raw.encode("utf-8", errors="ignore").decode("utf-8").replace("\x00", "").strip()
             if text:
                 pages.append(f"[Page {idx}]\n{text}")
         return page_count, "\n\n".join(pages)

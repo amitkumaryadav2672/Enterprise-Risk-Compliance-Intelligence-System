@@ -35,11 +35,42 @@ def _gemini_headers(api_key: str) -> dict[str, str]:
 
 def _sanitize_error_message(exc: Exception, api_key: str) -> str:
     """Redact any API key or sensitive query string from exception messages."""
-    msg = str(exc)
+    return _sanitize_text(str(exc), api_key)
+
+
+def _sanitize_text(text: str, api_key: str) -> str:
+    """Redact any API key or sensitive query string from arbitrary error strings."""
+    msg = text or ""
     if api_key:
         msg = msg.replace(api_key, "[REDACTED]")
     msg = _URL_KEY_RE.sub(r"\1[REDACTED]", msg)
     return msg[:300]
+
+
+def _extract_gemini_error(exc: httpx.HTTPStatusError, api_key: str) -> str:
+    """Extract and sanitize Google Gemini's error message from an HTTPStatusError."""
+    raw = ""
+    try:
+        data = exc.response.json()
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict):
+                raw = str(err.get("message") or "")
+    except Exception:
+        raw = ""
+    if not raw:
+        try:
+            raw = exc.response.text or ""
+        except Exception:
+            raw = ""
+    return _sanitize_text(raw.strip(), api_key)
+
+
+def _clean_text_for_api(text: str) -> str:
+    """Remove lone UTF-16 surrogates and control chars that cause Gemini HTTP 400 errors."""
+    safe = (text or "").encode("utf-8", errors="ignore").decode("utf-8")
+    safe = "".join(ch for ch in safe if ch in ("\n", "\r", "\t") or ord(ch) >= 32)
+    return safe.strip() or " "
 
 
 def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
@@ -48,7 +79,7 @@ def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
     api_key = _require_gemini_key()
     url = f"{GEMINI_BASE_URL}/models/{settings.gemini_embedding_model}:embedContent"
     payload = {
-        "content": {"parts": [{"text": text}]},
+        "content": {"parts": [{"text": _clean_text_for_api(text)}]},
         "taskType": task_type,
         "outputDimensionality": settings.embedding_dimensions,
     }
@@ -63,10 +94,12 @@ def embed_text(text: str, task_type: str = "RETRIEVAL_DOCUMENT") -> list[float]:
         ) from exc
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
-        logger.warning("Gemini embedding returned HTTP %s.", code)
+        reason = _extract_gemini_error(exc, api_key)
+        logger.warning("Gemini embedding returned HTTP %s: %s", code, reason)
+        detail = f"Gemini embedding service returned HTTP {code}: {reason}" if reason else f"Gemini embedding service returned HTTP {code}."
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gemini embedding service returned HTTP {code}.",
+            detail=detail,
         ) from exc
     except httpx.HTTPError as exc:
         safe_msg = _sanitize_error_message(exc, api_key)
@@ -98,7 +131,7 @@ def embed_texts(texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> list
     vectors: list[list[float]] = []
     # Batch in groups of 50 to stay within Gemini API limits.
     for start in range(0, len(texts), 50):
-        batch = texts[start : start + 50]
+        batch = [_clean_text_for_api(chunk) for chunk in texts[start : start + 50]]
         payload = {
             "requests": [
                 {
@@ -123,10 +156,20 @@ def embed_texts(texts: list[str], task_type: str = "RETRIEVAL_DOCUMENT") -> list
             ) from exc
         except httpx.HTTPStatusError as exc:
             code = exc.response.status_code
-            logger.warning("Gemini batch embedding returned HTTP %s.", code)
+            reason = _extract_gemini_error(exc, api_key)
+            logger.warning("Gemini batch embedding returned HTTP %s: %s", code, reason)
+            if code == 400 and len(batch) > 1:
+                # Retry chunks individually if a batch payload exceeded batch limits.
+                vectors.extend(embed_text(chunk, task_type=task_type) for chunk in batch)
+                continue
+            detail = (
+                f"Gemini batch embedding service returned HTTP {code}: {reason}"
+                if reason
+                else f"Gemini batch embedding service returned HTTP {code}."
+            )
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=f"Gemini batch embedding service returned HTTP {code}.",
+                detail=detail,
             ) from exc
         except httpx.HTTPError as exc:
             safe_msg = _sanitize_error_message(exc, api_key)
@@ -194,8 +237,13 @@ def generate_content(
             continue
         except httpx.HTTPStatusError as exc:
             last_status_code = exc.response.status_code
-            last_error_reason = f"Gemini service returned HTTP {last_status_code}."
-            logger.warning("Gemini HTTP error on %s: HTTP %s", model_name, last_status_code)
+            reason = _extract_gemini_error(exc, api_key)
+            last_error_reason = (
+                f"Gemini service returned HTTP {last_status_code}: {reason}"
+                if reason
+                else f"Gemini service returned HTTP {last_status_code}."
+            )
+            logger.warning("Gemini HTTP error on %s: HTTP %s (%s)", model_name, last_status_code, reason)
             continue
         except httpx.HTTPError as exc:
             safe_msg = _sanitize_error_message(exc, api_key)
