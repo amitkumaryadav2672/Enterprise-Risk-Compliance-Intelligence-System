@@ -330,3 +330,20 @@ def test_pgvector_cosine_distance_compiles_for_postgresql():
     sql_str = str(select(expr).compile(dialect=postgresql.dialect()))
     assert "<=>" in sql_str
     assert "VECTOR(768)" in sql_str
+
+
+def test_unhandled_500_preserves_cors_headers():
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    test_app = create_app()
+    test_app.add_api_route("/_test_boom", lambda: 1 / 0)
+    local_client = TestClient(test_app, raise_server_exceptions=False)
+    resp = local_client.get(
+        "/_test_boom",
+        headers={"Origin": "https://enterprise-risk-compliance-intellig.vercel.app"},
+    )
+    assert resp.status_code == 500
+    assert resp.headers.get("access-control-allow-origin") == (
+        "https://enterprise-risk-compliance-intellig.vercel.app"
+    )

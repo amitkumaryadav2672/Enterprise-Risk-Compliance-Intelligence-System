@@ -1,3 +1,5 @@
+import logging
+import math
 import re
 from dataclasses import dataclass
 import numpy as np
@@ -6,6 +8,8 @@ from sqlalchemy.orm import Session
 
 from app.models import Document, DocumentChunk
 from app.services.gemini_client import embed_text, embed_texts
+
+logger = logging.getLogger(__name__)
 
 
 PAGE_MARKER_RE = re.compile(r"^\[Page (\d+)\]\s*\n?", re.MULTILINE)
@@ -147,31 +151,39 @@ def retrieve_similar_chunks(
     query_vector = embed_text(query, task_type="RETRIEVAL_QUERY")
 
     if _pgvector_is_active(db):
-        distance_expr = DocumentChunk.embedding.cosine_distance(query_vector)
-        stmt = (
-            select(DocumentChunk, Document.original_filename, distance_expr.label("distance"))
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(DocumentChunk.embedding.is_not(None))
-        )
-        if owner_user_id is not None:
-            stmt = stmt.where(Document.uploaded_by == owner_user_id)
-        if document_id is not None:
-            stmt = stmt.where(DocumentChunk.document_id == document_id)
-        stmt = stmt.order_by(distance_expr).limit(top_k)
-
-        rows = db.execute(stmt).all()
-        return [
-            RetrievedChunk(
-                chunk_id=chunk.id,
-                document_id=chunk.document_id,
-                document_name=doc_name,
-                page_number=chunk.page_number,
-                chunk_index=chunk.chunk_index,
-                content=chunk.content,
-                similarity=round(max(0.0, 1.0 - float(distance)), 4),
+        try:
+            distance_expr = DocumentChunk.embedding.cosine_distance(query_vector)
+            stmt = (
+                select(DocumentChunk, Document.original_filename, distance_expr.label("distance"))
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .where(DocumentChunk.embedding.is_not(None))
             )
-            for chunk, doc_name, distance in rows
-        ]
+            if owner_user_id is not None:
+                stmt = stmt.where(Document.uploaded_by == owner_user_id)
+            if document_id is not None:
+                stmt = stmt.where(DocumentChunk.document_id == document_id)
+            stmt = stmt.order_by(distance_expr).limit(top_k)
+
+            rows = db.execute(stmt).all()
+            results: list[RetrievedChunk] = []
+            for chunk, doc_name, distance in rows:
+                if distance is None or math.isnan(float(distance)):
+                    continue
+                results.append(
+                    RetrievedChunk(
+                        chunk_id=chunk.id,
+                        document_id=chunk.document_id,
+                        document_name=doc_name,
+                        page_number=chunk.page_number,
+                        chunk_index=chunk.chunk_index,
+                        content=chunk.content,
+                        similarity=round(max(0.0, 1.0 - float(distance)), 4),
+                    )
+                )
+            return results
+        except Exception as exc:
+            logger.warning("pgvector similarity query failed; falling back to NumPy: %s", exc)
+            db.rollback()
 
     stmt = (
         select(DocumentChunk, Document.original_filename)

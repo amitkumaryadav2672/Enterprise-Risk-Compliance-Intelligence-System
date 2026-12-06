@@ -41,6 +41,20 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    # Register inner error middleware BEFORE CORSMiddleware so 500 responses keep CORS headers.
+    @application.middleware("http")
+    async def catch_unhandled_exceptions(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception as exc:
+            logging.getLogger(__name__).exception(
+                "Unhandled error on %s %s", request.method, request.url.path
+            )
+            return JSONResponse(
+                status_code=500,
+                content={"detail": f"Internal server error ({type(exc).__name__})."},
+            )
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -49,16 +63,6 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-
-    @application.exception_handler(Exception)
-    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-        logging.getLogger(__name__).exception(
-            "Unhandled error on %s %s", request.method, request.url.path
-        )
-        return JSONResponse(
-            status_code=500,
-            content={"detail": "Internal server error while processing request."},
-        )
 
     application.include_router(health_router)
     application.include_router(auth_router)
